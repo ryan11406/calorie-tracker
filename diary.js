@@ -276,7 +276,7 @@ export function relevance(query, { name, brand = '', boost = 0 }) {
   }
   const extra = own.filter((x) => !words.some((w) => x.startsWith(w))).length;
   const cover = words.length ? matched / words.length : 0;
-  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) + (cover > 0.99 && split(name.split(/,| \(/)[0]).join(' ') === words.join(' ') ? 0.25 : 0) - (own.some((x) => ODD.test(x) && !words.includes(x)) ? 0.4 : 0) - (maker.length && !makerHit ? 0.4 : 0) - (words.length && !fit(maker, words.at(-1)) && !isAbout(name, words.at(-1)) ? 0.35 : 0) + boost;
+  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) + (cover > 0.99 && split(name.split(/,| \(/)[0]).join(' ') === words.join(' ') ? 0.25 : 0) - (own.some((x, i) => ODD.test(x) && !words.includes(x) && !/^(not|eaten)$/.test(own[i + 1])) ? 0.4 : 0) - (maker.length && !makerHit ? 0.4 : 0) - (words.length && !fit(maker, words.at(-1)) && !isAbout(name, words.at(-1)) ? 0.35 : 0) + boost;
 }
 export const covers = (query, food) => relevance(query, { ...food, boost: 0 }) > 1.55;
 
