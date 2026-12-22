@@ -138,7 +138,6 @@ test('backups round-trip, only five are kept, and delete removes them', async ()
 test('food details come back for several ids, and one failure does not lose the rest', async () => {
   await withFetch(async (u) => {
     const q = new URL(u).searchParams;
-    assert.equal(q.get('method'), 'food.get.v6');
     return Response.json(q.get('food_id') === '2' ? { error: { code: 106, message: 'Invalid ID' } } : { food: { food_id: q.get('food_id') } });
   }, async () => {
     const env = makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' });
@@ -148,9 +147,15 @@ test('food details come back for several ids, and one failure does not lose the 
   });
 });
 
-test('food details fall back to the older FatSecret version', async () => {
-  await withFetch(async (u) => (new URL(u).searchParams.get('method') === 'food.get.v6' ? Response.json({ error: { code: 10, message: 'Unknown method' } }) : Response.json({ food: { food_id: '9' } })), async () => {
-    const res = await call(makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' }), '/foods?ids=9');
-    assert.equal((await res.json()).foods[0].food_id, '9');
+test('food details fall back to the oldest FatSecret version, within the call limit', async () => {
+  let calls = 0;
+  await withFetch(async (u) => (++calls && new URL(u).searchParams.get('method') !== 'food.get.v2' ? Response.json({ error: { code: 10, message: 'Unknown method' } }) : Response.json({ food: { food_id: '9' } })), async () => {
+    const many = Array.from({ length: 20 }, (_, i) => i + 1).join(',');
+    // An earlier test may have settled on a newer version, which this account now refuses.
+    await call(makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' }), '/foods?ids=9');
+    calls = 0;
+    const res = await call(makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' }), '/foods?ids=' + many);
+    assert.equal((await res.json()).foods.length, 20);
+    assert.ok(calls < 40, String(calls));
   });
 });

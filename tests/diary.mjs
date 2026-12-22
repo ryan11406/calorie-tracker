@@ -205,3 +205,10 @@ test('chart axes are clean, and columns start at zero', () => {
   assert.ok(w.min >= 150 && w.max <= 200);
   assert.ok(d.axis([0], false).max > 0);
 });
+
+test('a search result alone can still be logged', () => {
+  const f = d.fromSearch({ food_id: '1641', food_type: 'Generic', food_name: 'Chicken Breast', food_description: 'Per 101g - Calories: 197kcal | Fat: 7.79g | Carbs: 0.00g | Protein: 29.80g' });
+  assert.deepEqual(f.nutrients, { kcal: 197, protein: 29.8, carbs: 0, fat: 7.79 });
+  assert.equal(Math.round(d.entryNutrients(d.makeEntry(f, d.gramUnit(f), 202, 'x', 'Lunch')).kcal), 394);
+  assert.deepEqual(d.fromSearch({ food_id: '2', food_name: 'Taco', food_description: 'Per 1 taco - Calories: 170kcal | Fat: 9.00g' }).servings, [{ label: '1 taco', factor: 1 }]);
+});

@@ -119,16 +119,35 @@ async function restaurant(query, many, page, env) {
   return { foods: [data.foods?.food || []].flat() };
 }
 
+// Which versions an account may call isn't documented, so the first one that answers is remembered.
+const FOOD_VERSIONS = ['food.get.v6', 'food.get.v4', 'food.get.v2'];
+let foodVersion;
+async function foodDetail(env, food_id) {
+  let first;
+  for (const method of foodVersion ? [foodVersion] : FOOD_VERSIONS) {
+    try {
+      const { food } = await fatsecret(env, { method, food_id });
+      if (food) { foodVersion = method; return food; }
+    } catch (e) {
+      // 106 means this food is gone, not that the version is refused.
+      if (e.message.includes('error 106')) throw e;
+      first ??= e;
+    }
+  }
+  foodVersion = undefined;
+  throw first || new Problem(502, 'FatSecret sent no details.');
+}
+
 // Full details for up to 20 foods. Nothing is kept here: FatSecret allows only IDs to be stored.
 async function foodDetails(list, env) {
   const ids = [...new Set((list || '').split(','))];
   if (!ids.length || ids.length > 20 || !ids.every((id) => /^\d{1,15}$/.test(id))) throw new Problem(400, 'Bad food list.');
-  const results = await Promise.allSettled(ids.map((food_id) => fatsecret(env, { method: 'food.get.v6', food_id })
-    // Same reply format, in case an account can't use the newest version. 106 means the food itself is gone.
-    .catch((e) => { if (e.message.includes('error 106')) throw e; return fatsecret(env, { method: 'food.get.v4', food_id }); })));
-  const foods = results.filter((r) => r.status === 'fulfilled' && r.value.food).map((r) => r.value.food);
-  const failed = results.find((r) => r.status === 'rejected');
-  if (!foods.length && failed) throw failed.reason;
+  // The first goes alone to settle the version, which keeps the total under Cloudflare's 50 calls.
+  const results = await Promise.allSettled([foodDetail(env, ids[0])]);
+  if (results[0].status === 'rejected' && !results[0].reason.message.includes('error 106')) throw results[0].reason;
+  results.push(...await Promise.allSettled(ids.slice(1).map((id) => foodDetail(env, id))));
+  const foods = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  if (!foods.length) throw results[0].reason;
   return { foods };
 }
 

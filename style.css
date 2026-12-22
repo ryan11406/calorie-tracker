@@ -99,11 +99,11 @@ dialog p .small { display:block; }
 .preview .macros span::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--dot); }
 .protein { --dot:var(--protein); } .carbs { --dot:var(--carbs); } .fat { --dot:var(--fat); }
 
-nav { position:fixed; bottom:0; left:0; right:0; display:flex; justify-content:center; align-items:center; gap:8px; padding:6px 16px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
-nav button { flex:1; max-width:9rem; display:grid; justify-items:center; gap:2px; padding:6px 0; font-size:.75rem; background:transparent; color:var(--soft); border-color:transparent; }
+nav { position:fixed; bottom:0; left:0; right:0; display:grid; grid-template-columns:1fr 1fr 58px 2fr; justify-items:center; align-items:center; padding:6px 16px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
+nav button { width:100%; max-width:7rem; display:grid; justify-items:center; gap:2px; padding:6px 0; font-size:.75rem; background:transparent; color:var(--soft); border-color:transparent; }
 nav svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 nav button[aria-current="page"] { color:var(--ink); }
-nav #nav-add { flex:none; width:54px; height:54px; margin-left:8px; padding:0; align-content:center; border-radius:50%; background:var(--accent); color:var(--on); font-size:2rem; line-height:1; }
+nav #nav-add { flex:none; width:54px; height:54px; padding:0; align-content:center; border-radius:50%; background:var(--accent); color:var(--on); font-size:2rem; line-height:1; }
 #toast { max-width:32rem; margin:0 auto; position:fixed; left:16px; right:16px; bottom:calc(env(safe-area-inset-bottom) + 88px); display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--raise); color:var(--ink); border:1px solid var(--line); border-radius:16px; padding:8px 8px 8px 16px; }
 #toast button { background:transparent; color:inherit; border-color:currentColor; }
 [hidden] { display:none !important; }

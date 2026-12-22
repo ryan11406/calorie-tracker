@@ -90,6 +90,18 @@ export function fromFatSecret(f) {
   return base.metric_serving_unit === 'ml' ? food : withGrams(food, amount(base));
 }
 
+// The search reply alone is enough to log calories and macros if the full details can't be had.
+export function fromSearch(f) {
+  const text = f.food_description || '';
+  const label = /^Per (.+?) - /.exec(text)?.[1] || '1 serving';
+  const n = (name) => new RegExp(`${name}: ([\\d.]+)`).exec(text)?.[1];
+  const food = {
+    id: 'fs-' + f.food_id, source: 'fatsecret', name: [f.brand_name, f.food_name].filter(Boolean).join(' · '),
+    nutrients: clean({ kcal: n('Calories'), fat: n('Fat'), carbs: n('Carbs'), protein: n('Protein') }), servings: [{ label, factor: 1 }], brief: true,
+  };
+  return withGrams(food, Number(/^([\d.]+)\s*g$/.exec(label)?.[1]));
+}
+
 export function stripFood(food) {
   if (!isRemote(food)) return food;
   const { id, typed, weight, favorite } = food;

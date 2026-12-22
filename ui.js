@@ -47,20 +47,35 @@ const details = new Map();
 async function loadDetails() {
   details.clear();
   asked.clear();
+  lastResults.clear();
   for (const row of await store.all('short')) {
     if (Date.now() - row.at < d.SHORT_LIFE) details.set(row.id, { ...row.food, at: row.at }); else await store.remove('short', row.id);
   }
 }
-async function fetchDetails(ids) {
-  for (let i = 0; i < ids.length; i += 20) {
-    const { foods } = await api('/foods?ids=' + ids.slice(i, i + 20).map((id) => id.slice(3)).join(','));
+// Returns why full details weren't available, if they weren't.
+let lastResults = new Map();
+async function fetchDetails(foods) {
+  const wanted = new Map(foods.map((f) => [f.id, f]));
+  const ids = [...wanted.keys()];
+  const keep = async (list) => {
     const at = Date.now();
-    const rows = foods.map(d.fromFatSecret).filter(Boolean).map((food) => ({ id: food.id, at, food }));
+    const rows = list.filter(Boolean).map((food) => ({ id: food.id, at, food }));
     if (rows.length) await store.put('short', ...rows);
-    rows.forEach((r) => details.set(r.id, { ...r.food, at }));
+    rows.forEach((r) => { details.set(r.id, { ...r.food, at }); wanted.delete(r.id); });
+  };
+  let why;
+  for (let i = 0; i < ids.length; i += 20) {
+    try { await keep((await api('/foods?ids=' + ids.slice(i, i + 20).map((id) => id.slice(3)).join(','))).foods.map(d.fromFatSecret)); } catch (e) { why ??= e; if (!e.message.includes('FatSecret')) break; }
   }
+  // Next best: the search reply, which has calories and macros.
+  await keep([...wanted.keys()].map((id) => lastResults.get(id)).filter(Boolean).map(d.fromSearch));
+  for (const typed of new Set([...wanted.values()].map((f) => f.typed).filter(Boolean))) {
+    try { await keep((await online(typed)).filter((f) => wanted.has('fs-' + f.food_id)).map(d.fromSearch)); } catch (e) { why ??= e; break; }
+  }
+  if (wanted.size && why) throw why;
+  return why?.message;
 }
-const stale = (foods) => [...new Set(foods.filter((f) => d.isRemote(f) && !(Date.now() - (details.get(f.id)?.at || 0) < d.SHORT_LIFE)).map((f) => f.id))];
+const stale = (foods) => [...new Map(foods.filter((f) => d.isRemote(f) && !(Date.now() - (details.get(f.id)?.at || 0) < d.SHORT_LIFE)).map((f) => [f.id, f])).values()];
 // Refreshes what's on screen: this day, recents, favorites and saved meals.
 let filling = false;
 async function fill(everything) {
@@ -97,7 +112,7 @@ function toast(text, undo) {
 
 function sheet(title, ...content) {
   const box = $('sheet');
-  box.replaceChildren(el('h2', {}, title, button('Close', () => box.close())), ...content.flat());
+  box.replaceChildren(el('h2', {}, title, button('Close', () => box.close())), ...content.flat().filter((x) => x != null));
   if (!box.open) box.showModal();
   return box;
 }
@@ -351,6 +366,7 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
     draw();
   })), food.id === 'water' ? null : button('Grams', () => { unitBox.value = String(gramsAt); pick(); if (weigh.hidden || weighBox.value) qtyBox.select(); }));
   sheet(title, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })),
+    food.brief ? el('p', { className: 'small', textContent: `Calories and macros only.${food.why ? ` ${food.why}` : ''}` }) : null,
     preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, sizes, field('Meal', mealBox),
     el('div', { className: 'row' }, button('Save', async () => {
       const q = num(qtyBox);
@@ -364,17 +380,23 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
     }, ''), extra));
 }
 
+// Opens the sheet straight away, so a tap always shows something, even with the keyboard up.
 async function ready(food) {
+  document.activeElement?.blur();
   if (!d.isRemote(food) || !stale([food]).length) return food;
-  toast('Getting the details…');
-  try { await fetchDetails([food.id]); await load(); } catch (e) { toast(e.message); return null; }
-  $('toast').hidden = true;
-  if (!details.has(food.id)) { toast('fatsecret has no details for that one.'); return null; }
-  return d.fillFood(food, details);
+  const message = el('p', 'Getting the details…');
+  const box = sheet(food.name, message);
+  let why;
+  try { why = await fetchDetails([food]); await load(); } catch (e) { message.textContent = `Couldn’t open this one. ${e.message}`; return null; }
+  // Closed while it was loading: you changed your mind.
+  if (!box.open || !message.isConnected) return null;
+  if (!details.has(food.id)) { message.textContent = 'fatsecret has no details for this one. Try another result.'; return null; }
+  return { ...d.fillFood(food, details), why };
 }
 
 export async function addFood(asked, onDone) {
-  const food = await ready(asked);
+  let food;
+  try { food = await ready(asked); } catch (e) { sheet('Something went wrong', el('p', e.message)); return; }
   if (!food) return;
   const last = d.recents(state.entries, 1000).find((e) => e.food.id === food.id);
   const fav = state.foods.find((f) => f.id === food.id)?.favorite;
@@ -394,7 +416,7 @@ export async function addFood(asked, onDone) {
 
 async function editEntry(asked) {
   const food = await ready(asked.food);
-  if (!food) { deleteOnly(asked); return; }
+  if (!food) { if ($('sheet').open) deleteOnly(asked); return; }
   const e = asked.food === food ? asked : state.entries.find((x) => x.id === asked.id);
   if (!e) return;
   const isWater = e.meal === 'Water';
@@ -463,6 +485,7 @@ async function online(query, { many = false, page = 0 } = {}) {
 const connected = async () => !!((await store.get('url')) && (await store.get('code')));
 
 function remoteRow(f, typed) {
+  lastResults.set('fs-' + f.food_id, f);
   const kcal = /Calories: ([\d.]+)/.exec(f.food_description)?.[1];
   const per = /^Per (.+?) - /.exec(f.food_description)?.[1];
   const name = chain ? f.food_name : [f.brand_name, f.food_name].filter(Boolean).join(' · ');
