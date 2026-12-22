@@ -248,3 +248,26 @@ test('a workout that syncs before the day total still counts in full', () => {
 test('limits turn red when passed, goals never do', () => {
   assert.deepEqual([d.tone('sodium', 2400, 2300), d.tone('sodium', 100, 2300), d.tone('fiber', 40, 28), d.tone('protein', 300, 100), d.tone('kcal', 2100, 2000)], ['over', 'limit', 'goal', 'protein', 'over']);
 });
+
+test('only the marinade that stays on the meat is counted', () => {
+  assert.equal(d.marinadeKept({ total: 200, meat: 900, mode: 'drained' }), 0.225);
+  assert.equal(d.marinadeKept({ total: 20, meat: 900, mode: 'drained' }), 1);
+  assert.equal(d.marinadeKept({ total: 200, meat: 900, mode: 'drained', leftover: 150 }), 0.25);
+  assert.equal(d.marinadeKept({ total: 200, meat: 900, mode: 'drained', leftover: 0 }), 1);
+  assert.equal(d.marinadeKept({ total: 200, meat: 900, mode: 'all' }), 1);
+  assert.equal(d.marinadeKept({ total: 200, mode: 'drained' }), 0.2);
+  const g = [{ label: 'g', factor: 0.01 }];
+  const r = d.recipeFood('r', 'R', [{ food: food({ kcal: 200 }, g, 'meat'), unit: 0, qty: 800 }, { food: food({ kcal: 900 }, g, 'oil'), unit: 0, qty: 100, keep: 0.25 }], 4);
+  assert.equal(r.nutrients.kcal, (1600 + 225) / 4);
+  assert.equal(r.weight, 825 / 4);
+});
+
+test('ingredients match a real food or nothing', () => {
+  const name = (...names) => d.matchIngredient(generic, names)?.name;
+  assert.equal(name('Olive oil'), 'Olive oil');
+  assert.match(name('Chicken thigh, baked or broiled, skin not eaten'), /^Chicken thigh.*skin not eaten/);
+  assert.equal(name('Cheese, Cheddar'), 'Cheese, Cheddar');
+  assert.equal(name('Coconut milk, used in cooking'), 'Coconut milk, used in cooking');
+  for (const missing of ['Flour, all-purpose', 'Flour', 'Salt', 'Tofu', 'Cumin']) assert.equal(name(missing), undefined, missing);
+  assert.equal(name('Fish, salmon, wild sockeye', 'Fish, salmon, baked or broiled'), 'Fish, salmon, baked or broiled');
+});

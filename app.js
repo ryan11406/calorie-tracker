@@ -215,7 +215,7 @@ if ('serviceWorker' in navigator) {
   const firstVisit = !workers.controller;
   workers.addEventListener('controllerchange', () => {
     if (firstVisit) return;
-    const busy = document.querySelector('dialog[open]') || document.activeElement?.matches('input, select');
+    const busy = document.querySelector('dialog[open]') || document.activeElement?.matches('input, select, textarea');
     if (performance.now() < 15000 && !busy) location.reload(); else ui.updateReady();
   });
   workers.register('sw.js').then((reg) => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); })).catch(() => {});

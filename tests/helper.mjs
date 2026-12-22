@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -158,4 +158,56 @@ test('food details fall back to the oldest FatSecret version, within the call li
     assert.equal((await res.json()).foods.length, 20);
     assert.ok(calls < 40, String(calls));
   });
+});
+
+const PAGE = `<html><script type="application/ld+json">{"@graph":[{"@type":"WebPage"},{"@type":["Recipe","Thing"],"name":"Test &amp; chicken","recipeYield":["4","4 servings"],"recipeIngredient":["2 lb chicken thighs","&frac12; cup soy sauce"],"nutrition":{"calories":"431 kcal"},"recipeInstructions":[{"@type":"HowToSection","itemListElement":[{"@type":"HowToStep","text":"Marinate <b>overnight</b>."}]}]}]}</script></html>`;
+const importing = async (body, pages, answer = { title: 'T', servings: 4, marinadeUsed: 'drained', ingredients: [{ line: 'a', names: ['A'], grams: 1, raw: 1, marinade: false, soaked: false }] }) => {
+  const real = globalThis.fetch;
+  const seen = { pages: [], prompt: '' };
+  globalThis.fetch = async (u, init) => {
+    if (String(u).includes('generativelanguage')) { seen.prompt = JSON.parse(init.body).contents[0].parts[0].text; return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }); }
+    seen.pages.push(String(u));
+    return pages(String(u));
+  };
+  try {
+    const res = await call(makeEnv({ GEMINI_API_KEY: 'k' }), '/recipe', { method: 'POST', body: JSON.stringify(body) });
+    return { ...seen, status: res.status, data: await res.json() };
+  } finally { globalThis.fetch = real; }
+};
+const html = (text) => new Response(text, { headers: { 'Content-Type': 'text/html' } });
+
+test('a recipe link sends only the recipe itself to the model', async () => {
+  const r = await importing({ url: 'http://food.example.com/r' }, () => html('<p>secret page chrome</p>' + PAGE));
+  assert.equal(r.status, 200);
+  assert.equal(r.data.siteKcal, 431);
+  assert.deepEqual(r.pages, ['https://food.example.com/r']);
+  for (const part of ['Test & chicken', '½ cup soy sauce', 'Marinate overnight']) assert.ok(r.prompt.includes(part), part);
+  assert.ok(!r.prompt.includes('page chrome'));
+});
+
+test('a page without recipe data falls back to its text, and pasted text works', async () => {
+  const r = await importing({ url: 'https://food.example.com/r' }, () => html('<script>bad()</script><h2>Ingredients</h2><li>2 cups rice</li>'));
+  assert.ok(r.prompt.includes('2 cups rice') && !r.prompt.includes('bad()'));
+  const pasted = await importing({ text: 'Ingredients: 1 egg, 2 slices bread. Fry.' }, () => { throw new Error('no page needed'); });
+  assert.equal(pasted.status, 200);
+});
+
+test('recipe links stay on the public web, even after a redirect', async () => {
+  for (const url of ['https://localhost/x', 'https://10.0.0.1/x', 'https://[::1]/x', 'ftp://a.com/x', 'https://a.com:8443/x', 'https://u:p@a.com/x', 'https://calorie-helper.x.workers.dev/data', 'nonsense']) {
+    const r = await importing({ url }, () => html(PAGE));
+    assert.equal(r.status, 400, url);
+    assert.equal(r.pages.length, 0, url);
+  }
+  const hop = await importing({ url: 'https://a.example.com/x' }, () => new Response(null, { status: 302, headers: { Location: 'https://169.254.169.254/latest' } }));
+  assert.equal(hop.status, 400);
+  assert.equal(hop.pages.length, 1);
+});
+
+test('a site that refuses is reported, not worked around', async () => {
+  const r = await importing({ url: 'https://a.example.com/x' }, () => new Response('no', { status: 403 }));
+  assert.equal(r.status, 502);
+  assert.match(r.data.error, /paste it here/);
+  assert.equal(r.pages.length, 1);
+  const none = await importing({ url: 'https://a.example.com/x' }, () => html(PAGE), { title: '', servings: 0, marinadeUsed: 'none', ingredients: [] });
+  assert.equal(none.status, 422);
 });

@@ -207,13 +207,22 @@ export function quickFood(nutrients, name) {
 
 export const copyEntries = (entries, date, meal) => entries.map((e, i) => ({ ...e, id: crypto.randomUUID(), at: Date.now() + i, date, meal: meal || e.meal }));
 
-// A recipe lists a nutrient only when every ingredient does.
+// How much of a marinade ends up in the food. Meat takes up a few percent of its own raw weight
+// (3 to 4% for chicken in lab studies), so the rest of a drained marinade isn't eaten.
+export const UPTAKE = 0.05;
+export function marinadeKept({ total, meat, mode, leftover }) {
+  if (mode === 'all' || !(total > 0)) return 1;
+  if (leftover >= 0) return Math.max(0, Math.min(1, (total - leftover) / total));
+  return meat > 0 ? Math.min(1, (meat * UPTAKE) / total) : 0.2;
+}
+
+// A recipe lists a nutrient only when every ingredient does. keep is the share of an ingredient that is eaten.
 export function recipeFood(id, name, items, portions, cookedGrams) {
-  const parts = items.map(itemGrams);
-  const total = cookedGrams > 0 ? cookedGrams : parts.every((g) => g !== undefined) ? parts.reduce((a, b) => a + b, 0) : 0;
+  const parts = items.map((i) => (itemGrams(i) ?? NaN) * (i.keep ?? 1));
+  const total = cookedGrams > 0 ? cookedGrams : parts.every((g) => g >= 0) ? parts.reduce((a, b) => a + b, 0) : 0;
   const nutrients = {};
   for (const k of KEYS) {
-    const values = items.map((i) => entryNutrients(i)[k]);
+    const values = items.map((i) => { const v = entryNutrients(i)[k]; return v === undefined ? v : v * (i.keep ?? 1); });
     if (values.length && values.every((v) => v !== undefined)) nutrients[k] = values.reduce((a, b) => a + b, 0) / portions;
   }
   return withGrams({ id, name, source: 'My recipe', nutrients, servings: [{ label: 'serving', factor: 1 }] }, total / portions);
@@ -251,6 +260,31 @@ export function search(foods, query, limit = 30) {
     hits.push([score + parts.length, food]);
   }
   return hits.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, f]) => f);
+}
+
+// Matches a recipe ingredient to a food, or to nothing: a wrong match is worse than asking.
+const FILLER = new Set(['raw', 'cooked', 'fresh', 'freshly', 'dried', 'dry', 'plain', 'whole', 'large', 'small', 'medium', 'ground', 'general', 'and', 'or', 'of', 'the', 'with', 'in', 'from']);
+const GROUPS = new Set(['fish', 'beef', 'pork', 'cheese', 'sugar', 'cream', 'yogurt', 'egg', 'pasta', 'noodle', 'bean', 'nut', 'seed', 'lamb', 'shellfish', 'potato', 'pepper'].map((w) => stem(w)));
+export function matchIngredient(foods, names) {
+  const split = (text) => text.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
+  for (const name of names) {
+    const words = split(name);
+    const key = words.filter((w) => !FILLER.has(w));
+    if (!key.length) continue;
+    let best = null;
+    for (const food of foods) {
+      // Mixed dishes such as "Fish, tofu, and vegetables" are never an ingredient.
+      if (/, and /.test(food.name)) continue;
+      const parts = split(plainName(food.name));
+      if (!key.every((w) => parts.includes(w))) continue;
+      // What the food mainly is must be what was asked for: "flour" is not "Tortilla, flour".
+      if (!split(plainName(food.name).split(',')[0]).every((w) => words.includes(w) || FILLER.has(w) || GROUPS.has(w))) continue;
+      const score = relevance(name, { name: food.name }) + (words.join(' ') === parts.join(' ') ? 1 : 0) - (words.includes('cooked') === parts.includes('raw') ? 0.3 : 0);
+      if (!best || score > best.score) best = { food, score };
+    }
+    if (best) return best.food;
+  }
+  return null;
 }
 
 // Baseline activity as a share of resting burn. Same levels Cronometer documents.
