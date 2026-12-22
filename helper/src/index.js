@@ -237,14 +237,35 @@ export function recipeText(html) {
   const part = html.slice(Math.max(0, best.at - 6000), best.at + 90000);
   const text = plainText(part.replace(/<(script|style|noscript|svg|nav|footer|header)\b[\s\S]*?<\/\1>/gi, ' '));
   const title = plainText(/<title[^>]*>([^<]*)/i.exec(html.slice(0, 50000))?.[1]);
-  return { text: `${title}\n${text}`.slice(0, 20000), siteKcal: null };
+  return { text: trimStory(`${title}\n${text}`).slice(0, 12000), siteKcal: null };
+}
+
+// Leaves out the story before the ingredients and the comments after the steps, keeping the title and servings.
+const SERVES = /\b(?:serves|servings?|makes|yields?)\b[^\n]{0,30}?\d+(?:\s*(?:-|to)\s*\d+)?|\b\d+\s+servings?\b/i;
+const AFTER = /\b(?:leave a (?:comment|reply)|did you make this|nutrition (?:facts|information)|related recipes|you (?:may|might) also like|more recipes|\d+ comments|reader reviews)\b/i;
+export function trimStory(text) {
+  // The heading with the most amounts right after it is the real list; stories mention "ingredients" too.
+  let at = -1;
+  let most = 2;
+  for (const m of text.matchAll(/\bingredients\b/gi)) {
+    const amounts = text.slice(m.index, m.index + 700).match(/(?:\d|[½⅓⅔¼¾⅛])\s*(?:cups?|tbsp|tablespoons?|tsp|teaspoons?|oz|ounces?|lbs?|pounds?|g|ml|cloves?)\b/gi)?.length || 0;
+    if (amounts >= most) { most = amounts; at = m.index; }
+  }
+  if (at < 0) return text;
+  const before = text.slice(0, at);
+  const body = text.slice(at);
+  const end = body.slice(300).search(AFTER);
+  const kept = end < 0 ? body : body.slice(0, end + 300);
+  const title = before.trim().split('\n')[0].slice(0, 120);
+  const serves = SERVES.test(kept) ? '' : [...before.matchAll(new RegExp(SERVES, 'gi'))].at(-1)?.[0] || '';
+  return [title, serves, kept].filter(Boolean).join('\n');
 }
 
 async function recipe(request, env) {
   need(env, 'GEMINI_API_KEY');
   const { url, text } = await request.json().catch(() => ({}));
   if (typeof url !== 'string' && typeof text !== 'string') throw new Problem(400, 'Send a link or the recipe’s text.');
-  const page = url ? recipeText(await readPage(url.slice(0, 2000))) : { text: text.slice(0, 20000), siteKcal: null };
+  const page = url ? recipeText(await readPage(url.slice(0, 2000))) : { text: trimStory(text.slice(0, 60000)).slice(0, 12000), siteKcal: null };
   if (page.text.length < 20) throw new Problem(422, url ? `Couldn’t find a recipe on that page. ${PASTE}` : 'That’s too short to be a recipe.');
   let got;
   try {

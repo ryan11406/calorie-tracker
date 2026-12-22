@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { Vault, patient, recipeText } from '../helper/src/index.js';
+import worker, { Vault, patient, recipeText, trimStory } from '../helper/src/index.js';
 import { sign } from '../helper/src/oauth1.js';
 
 const CODE = 'x'.repeat(40);
@@ -268,4 +268,18 @@ test('when the models are busy, a tidy recipe is handed to the app instead of fa
     assert.deepEqual(data.plain, { title: 'Test & chicken', makes: '4, 4 servings', lines: ['2 lb chicken thighs', '½ cup soy sauce'], steps: 'Marinate overnight .' });
     assert.equal((await call(env, '/recipe', { method: 'POST', body: JSON.stringify({ text: 'Ingredients: one egg and toast' }) })).status, 429);
   } finally { globalThis.fetch = real; }
+});
+
+test('the story and the comments are not sent, the title, servings, list and steps are', async () => {
+  const story = 'My grandmother loved these simple ingredients. '.repeat(120);
+  const recipe = 'Ingredients\n2 lb beef\n1 cup stock\n2 tbsp flour\n3 cloves garlic\nInstructions\nBrown the beef. Marinate first if you like. Simmer for 2 hours until the meat is tender, then rest it for ten minutes before serving with bread and a green salad on the side. Season it well and keep any leftovers in the fridge for three days.';
+  const pasted = `Best Beef Stew\n${story}\nServes 6\n${recipe}\n12 comments\nAmazing! I used 3 cups of wine.`;
+  const cut = trimStory(pasted);
+  assert.ok(cut.startsWith('Best Beef Stew\nServes 6\nIngredients\n2 lb beef'), cut.slice(0, 80));
+  assert.ok(cut.includes('leftovers') && !cut.includes('grandmother') && !cut.includes('Amazing'));
+  assert.ok(cut.length < pasted.length / 8);
+  assert.equal(trimStory('2 eggs, 1 cup milk. Whisk.'), '2 eggs, 1 cup milk. Whisk.');
+  const page = await importing({ url: 'https://a.example.com/x' }, () => html(`<title>Best Beef Stew</title><p>${story}</p><p>Servings: 6</p><h2>Ingredients</h2>${recipe.split('\n').slice(1).map((l) => `<li>${l}</li>`).join('')}<h3>Leave a comment</h3><p>Amazing!</p>`));
+  const sent = page.prompt.split('--- RECIPE ---')[1];
+  assert.ok(sent.includes('2 lb beef') && sent.includes('Servings: 6') && sent.includes('leftovers') && !sent.includes('grandmother') && !sent.includes('Amazing'), sent.slice(0, 300));
 });
