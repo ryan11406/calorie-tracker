@@ -92,3 +92,15 @@ test('Google sign-in stores an encrypted token and reads steps', async () => {
     assert.equal((await call(env, '/steps?date=2026-12-21')).status, 409);
   });
 });
+
+test('a busy photo model falls back to the backup', async () => {
+  const asked = [];
+  await withFetch(async (u) => {
+    asked.push(String(u));
+    return asked.length === 1 ? new Response('{}', { status: 503 }) : Response.json({ candidates: [{ content: { parts: [{ text: '{"foods":[]}' }] } }] });
+  }, async () => {
+    const res = await call(makeEnv({ GEMINI_API_KEY: 'k', GEMINI_BACKUP_MODEL: 'backup' }), '/photo', { method: 'POST', body: '{"image":"abc"}' });
+    assert.equal(res.status, 200);
+    assert.match(asked[1], /models\/backup:/);
+  });
+});

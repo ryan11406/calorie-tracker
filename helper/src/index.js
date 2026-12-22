@@ -77,14 +77,17 @@ async function photo(request, env) {
   if (Number(request.headers.get('Content-Length') || 0) > 2_000_000) throw new Problem(413, 'Photo too large.');
   const { image } = await request.json().catch(() => ({}));
   if (typeof image !== 'string' || !image || image.length > 2_000_000) throw new Problem(400, 'No photo received.');
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-    body: JSON.stringify({
-      contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: image } }, { text: PROMPT }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA },
-    }),
+  const body = JSON.stringify({
+    contents: [{ parts: [{ inline_data: { mime_type: 'image/jpeg', data: image } }, { text: PROMPT }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA },
   });
+  const ask = (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body,
+  });
+  let res = await ask(env.GEMINI_MODEL);
+  // An overloaded model gets one try on the lighter free one.
+  if ((res.status === 500 || res.status === 503) && env.GEMINI_BACKUP_MODEL) res = await ask(env.GEMINI_BACKUP_MODEL);
+  if (res.status === 503) throw new Problem(503, "Google's photo models are busy. Try again in a few minutes, or log this one by hand.");
   if (res.status === 429) throw new Problem(429, 'The free photo limit is used up for now. Log this one by hand.');
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Problem(502, `Gemini error ${res.status}: ${String(data.error?.message || '').slice(0, 200)}`);
