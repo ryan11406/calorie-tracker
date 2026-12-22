@@ -28,7 +28,7 @@ export const gramUnit = (food) => food.servings.findIndex((s) => s.label === 'g'
 export function withGrams(food, grams) {
   if (gramUnit(food) >= 0 || !(grams > 0)) return food;
   const per = food.servings[0].factor / grams;
-  return { ...food, servings: [...food.servings, { label: 'g', factor: per }, { label: 'oz', factor: per * OUNCE }] };
+  return { ...food, weight: grams, servings: [...food.servings, { label: 'g', factor: per }, { label: 'oz', factor: per * OUNCE }] };
 }
 export function itemGrams({ food, unit, qty }) {
   const g = gramUnit(food);
@@ -62,12 +62,65 @@ export function fromOpenFoodFacts(code, p) {
   };
 }
 
+// FatSecret lets an app keep only its IDs; names and numbers must be fetched again within 24 hours.
+// So those foods are saved as a stub (ID, what you typed, your amount) and filled in from a short-lived copy.
+export const isRemote = (food) => food.id.startsWith('fs-');
+export const SHORT_LIFE = 23 * 3600000;
+
+export function fromFatSecret(f) {
+  const all = [f.servings?.serving || []].flat();
+  // "100 g" style rows are dropped because grams are added below.
+  const named = all.filter((s) => s.measurement_description !== 'g');
+  const list = named.length ? named : all;
+  const base = list[0];
+  if (!base) return null;
+  const amount = (s) => (Number(s.metric_serving_amount) > 0 ? Number(s.metric_serving_amount) * (s.metric_serving_unit === 'oz' ? OUNCE : 1) : 0);
+  const sameKind = (s) => amount(s) && amount(base) && (s.metric_serving_unit === 'ml') === (base.metric_serving_unit === 'ml');
+  const servings = list.map((s) => ({
+    id: String(s.serving_id), label: s.serving_description || '1 serving',
+    factor: s === base ? 1 : sameKind(s) ? amount(s) / amount(base) : Number(s.calories) / Number(base.calories),
+  })).filter((s) => s.factor > 0 && Number.isFinite(s.factor));
+  const food = {
+    id: 'fs-' + f.food_id, source: 'fatsecret', name: [f.brand_name, f.food_name].filter(Boolean).join(' · '), servings,
+    nutrients: clean({
+      kcal: base.calories, protein: base.protein, carbs: base.carbohydrate, fat: base.fat, fiber: base.fiber, sugar: base.sugar,
+      satfat: base.saturated_fat, sodium: base.sodium, potassium: base.potassium, calcium: base.calcium, iron: base.iron,
+    }),
+  };
+  return base.metric_serving_unit === 'ml' ? food : withGrams(food, amount(base));
+}
+
+export function stripFood(food) {
+  if (!isRemote(food)) return food;
+  const { id, typed, weight, favorite } = food;
+  return { id, source: 'fatsecret', typed, weight, favorite };
+}
+export function stripItem(item) {
+  if (!isRemote(item.food)) return item;
+  const s = item.food.waiting ? null : item.food.servings[item.unit];
+  return { ...item, food: stripFood(item.food), unit: 0, serving: s ? s.id || s.label : item.serving };
+}
+export function fillFood(food, details) {
+  if (!isRemote(food)) return food;
+  const { typed, weight, favorite } = food;
+  const got = details.get(food.id);
+  if (!got) return { ...food, name: typed || 'Restaurant food', nutrients: {}, servings: [{ label: 'serving', factor: 1 }], waiting: true };
+  return { ...withGrams(got, weight), typed, favorite };
+}
+export function fillItem(item, details) {
+  if (!isRemote(item.food)) return item;
+  const food = fillFood(item.food, details);
+  return { ...item, food, unit: Math.max(0, food.servings.findIndex((s) => (s.id || s.label) === item.serving)) };
+}
+
 export function makeEntry(food, unit, qty, date, meal, id = crypto.randomUUID(), at = Date.now()) {
-  const { id: foodId, name, source, nutrients, servings } = food;
-  return { id, at, date, meal, qty, unit, food: { id: foodId, name, source, nutrients, servings } };
+  const { id: foodId, name, source, nutrients, servings, typed, weight, waiting } = food;
+  const extra = isRemote(food) ? { typed, weight, waiting } : {};
+  return { id, at, date, meal, qty, unit, food: { id: foodId, name, source, nutrients, servings, ...extra } };
 }
 export const entryNutrients = (e) => scale(e.food.nutrients, e.qty * e.food.servings[e.unit].factor);
 export function amountText(e) {
+  if (e.food.waiting) return `${round(e.qty)} ${/^(g|oz)$/.test(e.serving) ? e.serving : '×'}, needs a connection`;
   const { label } = e.food.servings[e.unit];
   if (/^(g|oz|fl oz)$/.test(label)) return `${round(e.qty)} ${label}`;
   return e.qty === 1 ? label : `${Math.round(e.qty * 100) / 100} × ${label}`;

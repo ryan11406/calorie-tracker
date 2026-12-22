@@ -139,15 +139,6 @@ $('meal').onchange = (e) => {
   });
 };
 
-$('search').onclick = () => task('restaurant', $('search'), async () => {
-  const q = $('query').value.trim();
-  if (!q) throw new Error('Type a restaurant and item.');
-  const { foods } = await api('/restaurant?q=' + encodeURIComponent(q));
-  // Shown only; FatSecret does not allow these values to be saved.
-  show('restaurant', foods.length ? list(foods.map((f) => `${[f.brand_name, f.food_name].filter(Boolean).join(' · ')}. ${f.food_description || ''}`)) : 'No matches.', 'ok');
-});
-$('query').onkeydown = (e) => { if (e.key === 'Enter') $('search').click(); };
-
 $('steps').onclick = () => ui.sync(true);
 
 // The link is fetched first so the copy happens directly inside a tap, which iOS requires.

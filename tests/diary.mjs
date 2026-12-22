@@ -126,3 +126,35 @@ test('any food can be logged in grams once a serving is weighed', () => {
   assert.equal(Math.round(d.entryNutrients(d.makeEntry(r, d.gramUnit(r), 25, 'x', 'Lunch')).kcal), 100);
   assert.ok(generic.every((g) => d.gramUnit(g) >= 0));
 });
+
+const fsFood = { food_id: '77', brand_name: 'TEST', food_name: 'Bowl', servings: { serving: [
+  { serving_id: '5', serving_description: '1 bowl', metric_serving_amount: '400.000', metric_serving_unit: 'g', measurement_description: 'bowl', calories: '800', protein: '40', sodium: '1200' },
+  { serving_id: '6', serving_description: '1/2 bowl', metric_serving_amount: '200.000', metric_serving_unit: 'g', measurement_description: 'half', calories: '400' },
+  { serving_id: '7', serving_description: '100 g', metric_serving_amount: '100.000', metric_serving_unit: 'g', measurement_description: 'g', calories: '200' }] } };
+
+test('FatSecret foods get grams, and missing nutrients stay missing', () => {
+  const f = d.fromFatSecret(fsFood);
+  assert.deepEqual(f.servings.map((s) => s.label), ['1 bowl', '1/2 bowl', 'g', 'oz']);
+  assert.equal(Math.round(d.entryNutrients(d.makeEntry(f, 2, 100, 'x', 'Lunch')).kcal), 200);
+  assert.deepEqual(f.nutrients, { kcal: 800, protein: 40, sodium: 1200 });
+  const single = d.fromFatSecret({ food_id: '1', food_name: 'A', servings: { serving: { serving_id: '1', serving_description: '1 taco', calories: '190' } } });
+  assert.deepEqual(single.servings.map((s) => s.label), ['1 taco']);
+});
+
+test('only the ID, your words and your amount of a FatSecret food are saved', () => {
+  const f = { ...d.fromFatSecret(fsFood), typed: 'my bowl' };
+  const e = d.makeEntry(f, 1, 2, '2026-12-21', 'Lunch');
+  const saved = JSON.stringify(d.stripItem(e));
+  for (const secret of ['TEST', 'Bowl', '1/2 bowl', '800', 'kcal', 'nutrients']) assert.ok(!saved.includes(secret), secret);
+  const stub = JSON.parse(saved);
+  const back = d.fillItem(stub, new Map([[f.id, d.fromFatSecret(fsFood)]]));
+  assert.equal(d.entryNutrients(back).kcal, 800);
+  // Offline: shown by your own words, flagged as unknown, and saved again without losing the serving.
+  const waiting = d.fillItem(stub, new Map());
+  assert.equal(waiting.food.name, 'my bowl');
+  assert.ok(d.totals([waiting]).partial.has('kcal'));
+  assert.equal(d.stripItem(waiting).serving, '6');
+  // Any other food is saved whole.
+  const plain = d.makeEntry(food({ kcal: 1 }), 0, 1, 'x', 'Lunch');
+  assert.equal(d.stripItem(plain), plain);
+});

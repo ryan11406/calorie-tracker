@@ -3,11 +3,12 @@
 export const DATA_STORES = ['entries', 'foods', 'meals', 'burns'];
 let db;
 const open = () => db || (db = new Promise((resolve, reject) => {
-  const r = indexedDB.open('calorie-tracker', 3);
+  const r = indexedDB.open('calorie-tracker', 4);
   r.onupgradeneeded = () => {
     const have = r.result.objectStoreNames;
     if (!have.contains('settings')) r.result.createObjectStore('settings');
-    for (const name of DATA_STORES) if (!have.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' });
+    // 'short' holds FatSecret details for under 24 hours. It is never backed up.
+    for (const name of [...DATA_STORES, 'short']) if (!have.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' });
   };
   r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
   r.onerror = () => { db = null; reject(r.error); };

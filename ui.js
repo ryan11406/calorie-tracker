@@ -34,8 +34,44 @@ let meal = mealNow();
 async function load() {
   const [entries, foods, meals, burns, targets, profile] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile')]);
   // Profiles saved before goal weight existed have no goalLb and wait for the form.
-  state = { entries, foods, meals, burns, targets, profile: profile?.goalLb ? profile : null };
+  state = {
+    entries: entries.map((e) => d.fillItem(e, details)), foods: foods.map((f) => d.fillFood(f, details)),
+    meals: meals.map((m) => ({ ...m, items: m.items.map((i) => d.fillItem(i, details)) })),
+    burns, targets, profile: profile?.goalLb ? profile : null,
+  };
 }
+
+// ---- FatSecret foods: details live in memory and the 'short' store, for under 24 hours ----
+const details = new Map();
+async function loadDetails() {
+  details.clear();
+  asked.clear();
+  for (const row of await store.all('short')) {
+    if (Date.now() - row.at < d.SHORT_LIFE) details.set(row.id, { ...row.food, at: row.at }); else await store.remove('short', row.id);
+  }
+}
+async function fetchDetails(ids) {
+  for (let i = 0; i < ids.length; i += 20) {
+    const { foods } = await api('/foods?ids=' + ids.slice(i, i + 20).map((id) => id.slice(3)).join(','));
+    const at = Date.now();
+    const rows = foods.map(d.fromFatSecret).filter(Boolean).map((food) => ({ id: food.id, at, food }));
+    if (rows.length) await store.put('short', ...rows);
+    rows.forEach((r) => details.set(r.id, { ...r.food, at }));
+  }
+}
+const stale = (foods) => [...new Set(foods.filter((f) => d.isRemote(f) && !(Date.now() - (details.get(f.id)?.at || 0) < d.SHORT_LIFE)).map((f) => f.id))];
+// Refreshes what's on screen: this day, recents, favorites and saved meals.
+let filling = false;
+async function fill(everything) {
+  const foods = everything ? state.entries.map((e) => e.food) : [...dayEntries().map((e) => e.food), ...d.recents(state.entries).map((e) => e.food), ...state.foods, ...state.meals.flatMap((m) => m.items.map((i) => i.food))];
+  const ids = stale(foods);
+  if (!ids.length || (filling && !everything)) return;
+  filling = true;
+  try { await fetchDetails(ids); await load(); drawDay(); drawFinder(); } finally { filling = false; }
+}
+const quietFill = () => fill().catch(() => {});
+// Saving always goes through here, so FatSecret names and numbers never reach permanent storage.
+const put = (name, ...rows) => store.put(name, ...rows.map((r) => (name === 'entries' ? d.stripItem(r) : name === 'foods' ? d.stripFood(r) : { ...r, items: r.items.map(d.stripItem) })));
 async function changed() {
   await store.set('dirty', Date.now());
   await load();
@@ -197,6 +233,8 @@ function drawDay() {
   drawWeek();
   $('summary').replaceChildren(...hero(sum, partial, t));
   drawBurn();
+  $('credit').replaceChildren(...(list.some((e) => d.isRemote(e.food)) ? [credit()] : []));
+  quietFill();
   $('water').textContent = `${Math.round(sum.water || 0)}${t.water ? ` of ${Math.round(t.water)}` : ''} fl oz`;
 
   $('meals').replaceChildren(...d.MEALS.map((name) => {
@@ -223,7 +261,7 @@ function copyFrom(name) {
     const found = dayEntries(from.value).filter((e) => (name ? e.meal === name : e.meal !== 'Water'));
     if (!found.length) { toast('Nothing logged there on that day.'); return; }
     const copies = d.copyEntries(found, date, name);
-    await store.put('entries', ...copies);
+    await put('entries', ...copies);
     $('sheet').close();
     await changed();
     toast(`Copied ${copies.length}.`, async () => { for (const c of copies) await store.remove('entries', c.id); await changed(); });
@@ -235,18 +273,18 @@ function saveMeal(items) {
   const name = el('input', { value: '' });
   sheet('Save meal', field('Name', name), button('Save', async () => {
     if (!name.value.trim()) return;
-    await store.put('meals', { id: crypto.randomUUID(), name: name.value.trim(), items: items.map(({ food, unit, qty }) => ({ food, unit, qty })) });
+    await put('meals', { id: crypto.randomUUID(), name: name.value.trim(), items: items.map(({ food, unit, qty, serving }) => ({ food, unit, qty, serving })) });
     $('sheet').close();
     await changed();
     toast('Meal saved. Find it under Add.');
   }, ''));
 }
 
-async function log(food, unit, qty, inMeal = meal, note = true) {
-  const entry = d.makeEntry(food, unit, qty, date, inMeal);
-  await store.put('entries', entry);
+async function log(food, unit, qty, inMeal = meal, serving) {
+  const entry = { ...d.makeEntry(food, unit, qty, date, inMeal), serving };
+  await put('entries', entry);
   await changed();
-  if (note) toast(`Added ${food.name} to ${inMeal}.`, async () => { await store.remove('entries', entry.id); await changed(); });
+  toast(`Added ${food.name} to ${inMeal}.`, async () => { await store.remove('entries', entry.id); await changed(); });
   return entry;
 }
 
@@ -308,12 +346,23 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
       $('sheet').close();
       // Remember a newly entered weight for next time.
       const saved = food !== base && state.foods.find((f) => f.id === food.id);
-      if (saved) await store.put('foods', { ...saved, servings: food.servings });
+      if (saved) await put('foods', { ...saved, servings: food.servings, weight: food.weight });
       await save(Number(unitBox.value), q, mealBox.value, food);
     }, ''), extra));
 }
 
-export function addFood(food, onDone) {
+async function ready(food) {
+  if (!d.isRemote(food) || !stale([food]).length) return food;
+  toast('Getting the details…');
+  try { await fetchDetails([food.id]); await load(); } catch (e) { toast(e.message); return null; }
+  $('toast').hidden = true;
+  if (!details.has(food.id)) { toast('fatsecret has no details for that one.'); return null; }
+  return d.fillFood(food, details);
+}
+
+export async function addFood(asked, onDone) {
+  const food = await ready(asked);
+  if (!food) return;
   const last = d.recents(state.entries, 1000).find((e) => e.food.id === food.id);
   const fav = state.foods.find((f) => f.id === food.id)?.favorite;
   amountSheet(food, {
@@ -323,25 +372,38 @@ export function addFood(food, onDone) {
     extra: [button(fav ? 'Remove favorite' : 'Add to favorites', async (e) => {
       const saved = state.foods.find((f) => f.id === food.id) || food;
       const on = !saved.favorite;
-      await store.put('foods', { ...saved, favorite: on });
+      await put('foods', { ...saved, favorite: on });
       e.target.textContent = on ? 'Remove favorite' : 'Add to favorites';
       await changed();
     })],
   });
 }
 
-function editEntry(e) {
+async function editEntry(asked) {
+  const food = await ready(asked.food);
+  if (!food) { deleteOnly(asked); return; }
+  const e = asked.food === food ? asked : state.entries.find((x) => x.id === asked.id);
+  if (!e) return;
   const isWater = e.meal === 'Water';
   amountSheet(e.food, {
     unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', replacing: e.id,
-    save: async (unit, qty, m, food) => { await store.put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
+    save: async (unit, qty, m, food) => { await put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
     extra: [button('Delete', async () => {
       await store.remove('entries', e.id);
       $('sheet').close();
       await changed();
-      toast('Deleted.', async () => { await store.put('entries', e); await changed(); });
+      toast('Deleted.', async () => { await put('entries', e); await changed(); });
     }, 'danger')],
   });
+}
+
+// With no connection, a restaurant food can still be removed.
+function deleteOnly(e) {
+  sheet(e.food.name, el('p', { className: 'small', textContent: 'Its details need a connection. You can still delete it.' }), button('Delete', async () => {
+    await store.remove('entries', e.id);
+    $('sheet').close();
+    await changed();
+  }, 'danger'));
 }
 
 async function addWater(ounces) {
@@ -371,6 +433,31 @@ function foodRow(food, detail, quick) {
     quick ? button('+', quick, 'round', `Add ${food.name} again`) : null);
 }
 
+const credit = () => el('p', { className: 'small' }, el('a', { href: 'https://platform.fatsecret.com', rel: 'noreferrer', textContent: 'Powered by fatsecret Platform API' }));
+const asked = new Map();
+// Restaurant and brand foods, looked up online once you pause typing.
+async function searchBrands(q, run, box, others) {
+  const say = (text) => box.replaceChildren(el('p', { className: 'small', textContent: text }));
+  if (q.length < 3) { say(others ? '' : 'Keep typing to search restaurants.'); return; }
+  if (!((await store.get('url')) && (await store.get('code')))) { say('Connect your helper in More to search restaurants too.'); return; }
+  if (!asked.has(q)) {
+    await new Promise((ok) => { setTimeout(ok, 500); });
+    if (run !== finderRun) return;
+    try { asked.set(q, (await api('/restaurant?q=' + encodeURIComponent(q))).foods.filter((f) => f.food_type === 'Brand')); } catch (e) {
+      if (run === finderRun) say(`Restaurant search didn’t work. ${e.message}`);
+      return;
+    }
+  }
+  if (run !== finderRun) return;
+  const found = asked.get(q);
+  if (!found.length) { say(others ? 'No restaurant matches.' : 'No matches. Scan its barcode, or tap My own.'); return; }
+  box.replaceChildren(el('h2', 'Restaurants and brands'), ...found.map((f) => {
+    const kcal = /Calories: ([\d.]+)/.exec(f.food_description)?.[1];
+    const per = /^Per (.+?) - /.exec(f.food_description)?.[1];
+    return foodRow({ id: 'fs-' + f.food_id, name: [f.brand_name, f.food_name].filter(Boolean).join(' · '), typed: q, source: 'fatsecret' }, kcal ? `${Math.round(kcal)} cal · ${per}` : 'fatsecret');
+  }), credit());
+}
+
 let finderRun = 0;
 async function drawFinder() {
   const run = ++finderRun;
@@ -385,15 +472,17 @@ async function drawFinder() {
     const past = d.search(repeat.map((e) => e.food), q).filter((f) => !seen.has(f.id));
     const usda = d.search(await genericFoods(), q);
     if (run !== finderRun) return;
-    const rows = [...mine, ...past, ...usda].map((f) => foodRow(f));
-    out.replaceChildren(...rows);
-    if (!rows.length) out.append(el('p', { className: 'small', textContent: 'No matches. Scan its barcode, or make your own food below.' }));
-    if (!generic) out.append(el('p', { className: 'small', textContent: 'The basic food list couldn’t load, so this searched only your foods.' }));
+    const rows = [...mine, ...past].map((f) => foodRow(f));
+    const basics = el('div', {}, usda.slice(0, 6).map((f) => foodRow(f)));
+    if (usda.length > 6) basics.append(button('More basic foods', () => basics.replaceChildren(...usda.map((f) => foodRow(f))), 'quiet wide'));
+    const brands = el('div', {}, el('p', { className: 'small', textContent: 'Searching restaurants…' }));
+    out.replaceChildren(...rows, basics, ...(generic ? [] : [el('p', { className: 'small', textContent: 'The basic food list couldn’t load.' })]), brands);
+    await searchBrands(q, run, brands, rows.length + usda.length);
     return;
   }
   let rows;
   if (tab === 'recent') {
-    rows = repeat.map((e) => foodRow(e.food, `${d.amountText(e)} · ${kcalText(d.entryNutrients(e))}`, () => log(e.food, e.unit, e.qty)));
+    rows = repeat.map((e) => foodRow(e.food, `${d.amountText(e)} · ${kcalText(d.entryNutrients(e))}`, () => log(e.food, e.unit, e.qty, meal, e.serving)));
   } else if (tab === 'favorites') {
     rows = state.foods.filter((f) => f.favorite).map((f) => foodRow(f));
   } else if (tab === 'mine') {
@@ -408,8 +497,8 @@ async function drawFinder() {
 
 async function logMeal(m) {
   const now = Date.now();
-  const copies = m.items.map((i, n) => d.makeEntry(i.food, i.unit, i.qty, date, meal, crypto.randomUUID(), now + n));
-  await store.put('entries', ...copies);
+  const copies = m.items.map((i, n) => ({ ...d.makeEntry(i.food, i.unit, i.qty, date, meal, crypto.randomUUID(), now + n), serving: i.serving }));
+  await put('entries', ...copies);
   await changed();
   toast(`Added ${m.name} to ${meal}.`, async () => { for (const c of copies) await store.remove('entries', c.id); await changed(); });
 }
@@ -435,7 +524,7 @@ export function newFood(barcodeId) {
       const nutrients = d.clean(Object.fromEntries(boxes.map(([k, box]) => [k, num(box)])));
       if (!name.value.trim() || nutrients.kcal === undefined) { error.textContent = 'A name and calories are needed.'; return; }
       const food = d.withGrams({ id: barcodeId || 'mine-' + crypto.randomUUID(), name: name.value.trim(), source: 'My food', nutrients, servings: [{ label: serving.value.trim() || 'serving', factor: 1 }] }, num(weight));
-      await store.put('foods', food);
+      await put('foods', food);
       await changed();
       addFood(food);
     }, ''));
@@ -455,7 +544,7 @@ async function newRecipe() {
     return el('div', { className: 'pair' }, field(`${item.food.name} (${item.food.servings[item.unit].label})`, qty), button('Remove', () => { items.splice(i, 1); grams(); }));
   }));
   find.oninput = async () => {
-    const pool = [...new Map([...state.foods, ...d.recents(state.entries).map((e) => e.food), ...await genericFoods()].map((f) => [f.id, f])).values()];
+    const pool = [...new Map([...state.foods, ...d.recents(state.entries).map((e) => e.food), ...await genericFoods()].filter((f) => !d.isRemote(f)).map((f) => [f.id, f])).values()];
     picks.replaceChildren(...d.search(pool, find.value, 6).map((f) => el('button', { type: 'button', className: 'item', onclick: () => {
       items.push({ food: f, unit: 0, qty: f.servings[0].label === 'g' ? 100 : 1 });
       find.value = '';
@@ -470,7 +559,7 @@ async function newRecipe() {
       const n = num(portions);
       if (!name.value.trim() || !items.length || !(n > 0) || items.some((i) => !(i.qty > 0))) { error.textContent = 'Name it, add ingredients with amounts, and say how many servings.'; return; }
       const food = d.recipeFood('recipe-' + crypto.randomUUID(), name.value.trim(), items, n, num(cooked));
-      await store.put('foods', food);
+      await put('foods', food);
       await changed();
       addFood(food);
     }, ''));
@@ -601,7 +690,7 @@ function wireBackup() {
     await save(`plate-backup-${localDate()}.json`, 'application/json', await seal(lock, await payload()));
     note('');
   });
-  $('csv').onclick = guard(async () => { await save(`plate-diary-${localDate()}.csv`, 'text/csv', d.toCsv(await store.all('entries'))); note(''); });
+  $('csv').onclick = guard(async () => { await fill(true); await save(`plate-diary-${localDate()}.csv`, 'text/csv', d.toCsv(state.entries)); note(''); });
   $('restore-file').onchange = async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -642,6 +731,7 @@ export function showTab(name) {
 
 export async function start(callHelper) {
   api = callHelper;
+  await loadDetails();
   await load();
   for (const view of ['today', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow(); showTab(view); };
   $('date').onchange = (e) => { if (e.target.value) { date = e.target.value; drawDay(); } };
@@ -665,7 +755,7 @@ export async function start(callHelper) {
   let today = localDate();
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && localDate() !== today) { today = date = localDate(); meal = mealNow(); drawDay(); }
-    if (!document.hidden) sync();
+    if (!document.hidden) { sync(); loadDetails().then(load).then(quietFill).catch(() => {}); }
     autoBackup();
   });
   sync();

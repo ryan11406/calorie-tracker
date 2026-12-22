@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -133,4 +133,24 @@ test('backups round-trip, only five are kept, and delete removes them', async ()
   assert.equal((await call(env, '/backup', { method: 'POST', body: '{"food":"plain"}' })).status, 400);
   await call(env, '/data', { method: 'DELETE' });
   assert.equal(env.map.has('backups'), false);
+});
+
+test('food details come back for several ids, and one failure does not lose the rest', async () => {
+  await withFetch(async (u) => {
+    const q = new URL(u).searchParams;
+    assert.equal(q.get('method'), 'food.get.v6');
+    return Response.json(q.get('food_id') === '2' ? { error: { code: 106, message: 'Invalid ID' } } : { food: { food_id: q.get('food_id') } });
+  }, async () => {
+    const env = makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' });
+    assert.deepEqual((await (await call(env, '/foods?ids=1,2,3')).json()).foods.map((f) => f.food_id), ['1', '3']);
+    assert.equal((await call(env, '/foods?ids=2')).status, 502);
+    assert.equal((await call(env, '/foods?ids=1;drop')).status, 400);
+  });
+});
+
+test('food details fall back to the older FatSecret version', async () => {
+  await withFetch(async (u) => (new URL(u).searchParams.get('method') === 'food.get.v6' ? Response.json({ error: { code: 10, message: 'Unknown method' } }) : Response.json({ food: { food_id: '9' } })), async () => {
+    const res = await call(makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' }), '/foods?ids=9');
+    assert.equal((await res.json()).foods[0].food_id, '9');
+  });
 });

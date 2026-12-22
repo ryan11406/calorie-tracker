@@ -6,7 +6,7 @@ const SCOPES = ['activity_and_fitness', 'health_metrics_and_measurements', 'slee
 const FATSECRET = 'https://platform.fatsecret.com/rest/server.api';
 const HEALTH = 'https://health.googleapis.com/v4';
 // Calls allowed per day, so a leaked code cannot burn through the free quotas.
-const DAILY = { ping: 500, barcode: 300, photo: 40, restaurant: 500, activity: 300, auth: 30, data: 20, backup: 60 };
+const DAILY = { ping: 500, barcode: 300, photo: 40, restaurant: 1000, foods: 200, activity: 300, auth: 30, data: 20, backup: 60 };
 
 class Problem extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -98,11 +98,10 @@ async function photo(request, env) {
   }
 }
 
-async function restaurant(query, env) {
+async function fatsecret(env, fields) {
   need(env, 'FATSECRET_KEY', 'FATSECRET_SECRET');
-  if (!query || query.length > 80) throw new Problem(400, 'Type a restaurant and item.');
   const params = {
-    method: 'foods.search', search_expression: query, max_results: '10', format: 'json',
+    ...fields, format: 'json',
     oauth_consumer_key: env.FATSECRET_KEY, oauth_signature_method: 'HMAC-SHA1', oauth_version: '1.0',
     oauth_timestamp: String(Math.floor(Date.now() / 1000)), oauth_nonce: crypto.randomUUID().replaceAll('-', ''),
   };
@@ -110,8 +109,27 @@ async function restaurant(query, env) {
   const res = await fetch(`${FATSECRET}?${new URLSearchParams(params)}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) throw new Problem(502, `FatSecret error ${data.error?.code ?? res.status}: ${String(data.error?.message || '').slice(0, 200)}`);
+  return data;
+}
+
+async function restaurant(query, env) {
+  if (!query || query.length > 80) throw new Problem(400, 'Type a restaurant and item.');
+  const data = await fatsecret(env, { method: 'foods.search', search_expression: query, max_results: '20' });
   // FatSecret returns a lone result as an object rather than a list.
   return { foods: [data.foods?.food || []].flat() };
+}
+
+// Full details for up to 20 foods. Nothing is kept here: FatSecret allows only IDs to be stored.
+async function foodDetails(list, env) {
+  const ids = [...new Set((list || '').split(','))];
+  if (!ids.length || ids.length > 20 || !ids.every((id) => /^\d{1,15}$/.test(id))) throw new Problem(400, 'Bad food list.');
+  const results = await Promise.allSettled(ids.map((food_id) => fatsecret(env, { method: 'food.get.v6', food_id })
+    // Same reply format, in case an account can't use the newest version. 106 means the food itself is gone.
+    .catch((e) => { if (e.message.includes('error 106')) throw e; return fatsecret(env, { method: 'food.get.v4', food_id }); })));
+  const foods = results.filter((r) => r.status === 'fulfilled' && r.value.food).map((r) => r.value.food);
+  const failed = results.find((r) => r.status === 'rejected');
+  if (!foods.length && failed) throw failed.reason;
+  return { foods };
 }
 
 // Backups arrive already encrypted; the helper cannot read them.
@@ -266,6 +284,7 @@ const ROUTES = [
   ['GET', /^\/barcode\/(\w+)$/, 'barcode', (m) => barcode(m[1])],
   ['POST', /^\/photo$/, 'photo', (_m, req, env) => photo(req, env)],
   ['GET', /^\/restaurant$/, 'restaurant', (_m, req, env) => restaurant(new URL(req.url).searchParams.get('q'), env)],
+  ['GET', /^\/foods$/, 'foods', (_m, req, env) => foodDetails(new URL(req.url).searchParams.get('ids'), env)],
   ['POST', /^\/auth\/start$/, 'auth', (_m, req, env) => authStart(req, env)],
   ['GET', /^\/activity$/, 'activity', (_m, req, env) => { const q = new URL(req.url).searchParams; return activity(q.get('from') || '', q.get('days'), env); }],
   ['POST', /^\/backup$/, 'backup', (_m, req, env) => backupSave(req, env)],
