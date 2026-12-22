@@ -1,8 +1,8 @@
-/* Standard dark: black ground, slate cards, white controls. Color is kept for data.
-   Each thing keeps one color everywhere: calories violet, burned pink, protein orange, carbs blue, fat teal,
+/* Standard dark: black ground, blue-gray cards, white controls. Color is kept for data.
+   Each thing keeps one color everywhere: calories orange, burned blue, protein green, carbs blue, fat amber,
    nutrients to reach green, nutrients to limit amber. The macro trio passes color-blind and contrast checks. */
-:root { color-scheme:dark; --bg:#000; --card:#1c1d26; --raise:#2b2d39; --ink:#f5f5f7; --soft:#a6a9b8; --line:#3a3c4a; --accent:#f5f5f7; --on:#000; --link:#6aabf1; --ok:#30d158; --bad:#ff6961;
-  --protein:#e76624; --carbs:#338ced; --fat:#00a888; --other:#7d8090; --kcal:#9887ef; --burned:#e24d8b; --goal:#2fae4d; --limit:#d28e05; --star:#f5b83d; --num:ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
+:root { color-scheme:dark; --bg:#000; --card:#1a1f26; --raise:#28303a; --ink:#f5f5f7; --soft:#a3adb9; --line:#38424e; --accent:#f5f5f7; --on:#000; --link:#6aabf1; --ok:#30d158; --bad:#ff5a5f;
+  --protein:#10a878; --carbs:#338ced; --fat:#d28e05; --other:#7b8794; --kcal:#f0762f; --burned:#338ced; --goal:#2fae4d; --limit:#d28e05; --star:#f5b83d; --num:ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust:100%; }
 main { max-width:34rem; margin:0 auto; padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 104px); }
@@ -124,7 +124,7 @@ summary { min-height:44px; padding:12px 0 6px; color:var(--soft); font-size:.95r
 #tools { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
 #tools button { display:grid; justify-items:center; gap:4px; padding:10px 2px; font-size:.8rem; background:var(--card); color:var(--ink); border-color:transparent; }
 #tools svg { width:26px; height:26px; fill:none; stroke:var(--accent); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-#tools svg { stroke:var(--kcal); }
+#tools svg { stroke:var(--kcal); } #tools [data-tool=photo] svg { stroke:var(--link); } #tools [data-tool=restaurant] svg { stroke:var(--ok); } #tools [data-tool=new] svg { stroke:var(--star); }
 #tools button[aria-expanded="true"] { border-color:var(--accent); }
 
 dialog { width:min(34rem, 100%); max-width:100%; max-height:88dvh; margin:auto auto 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px); background:var(--card); color:var(--ink); border:0; border-radius:24px 24px 0 0; }
@@ -137,7 +137,7 @@ dialog p .small { display:block; }
 .preview .macros span::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--dot); }
 .protein { --dot:var(--protein); } .carbs { --dot:var(--carbs); } .fat { --dot:var(--fat); } .other { --dot:var(--other); }
 .kcal { --dot:var(--kcal); } .goal { --dot:var(--goal); } .limit { --dot:var(--limit); } .over { --dot:var(--bad); }
-.rest { --dot:#9c5575; } .move, .burned { --dot:var(--burned); } .work { --dot:#f9bcd3; }
+.rest { --dot:#2f639e; } .move, .burned { --dot:var(--burned); } .work { --dot:#a9d2ff; }
 
 nav { position:fixed; bottom:0; left:0; right:0; display:grid; grid-template-columns:1fr 58px 1fr; justify-items:center; align-items:center; padding:6px 8px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
 nav button { width:100%; max-width:7rem; display:grid; justify-items:center; gap:2px; padding:6px 0; font-size:.75rem; background:transparent; color:var(--soft); border-color:transparent; }
@@ -173,7 +173,7 @@ nav #nav-add { flex:none; width:54px; height:54px; padding:0; align-content:cent
 .chart .zero { stroke:var(--soft); stroke-width:1; }
 .chart .ref { stroke:var(--soft); stroke-width:1.5; stroke-dasharray:6 4; }
 .chart .cursor { stroke:var(--other); stroke-width:1; }
-.mark { fill:var(--dot); } .mark.blue { --dot:var(--carbs); } .mark.orange { --dot:var(--protein); }
+.mark { fill:var(--dot); } .mark.blue { --dot:var(--carbs); } .mark.orange { --dot:var(--kcal); }
 .chart .trend { fill:none; stroke:var(--goal); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
 .chart .dot-raw { fill:var(--other); }
 .key { display:flex; align-items:center; gap:8px; margin:4px 0 0; }

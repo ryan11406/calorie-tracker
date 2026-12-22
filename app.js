@@ -19,11 +19,19 @@ function show(name, content, state) {
 async function api(path, options = {}) {
   const [url, code] = await Promise.all([store.get('url'), store.get('code')]);
   if (!url || !code) throw new Error('Save your helper address and access code first.');
+  const slow = path === '/recipe' || path === '/photo';
+  const lost = (e) => new Error(navigator.onLine === false ? 'You’re offline. Try again when you have a connection.'
+    : e.name === 'TimeoutError' ? 'That took too long. Try again in a minute.'
+      : slow ? 'The connection to your helper dropped partway. Keep the app open and try again.'
+        : 'Could not reach the helper. Check your connection and the address.');
   let res;
+  let data;
   try {
-    res = await fetch(url + path, { ...options, headers: { Authorization: `Bearer ${code}`, ...options.headers }, signal: AbortSignal.timeout(45000) });
-  } catch { throw new Error('Could not reach the helper. Check your connection and the address.'); }
-  const data = await res.json().catch(() => ({}));
+    res = await fetch(url + path, { ...options, headers: { Authorization: `Bearer ${code}`, ...options.headers }, signal: AbortSignal.timeout(slow ? 150000 : 45000) });
+    data = await res.json().catch((e) => { if (e.name === 'SyntaxError') return {}; throw e; });
+  } catch (e) { throw lost(e); }
+  // A slow answer starts before its outcome is known, so an error can arrive inside it.
+  if (res.ok && data.error) throw new Error(data.error);
   if (!res.ok) throw Object.assign(new Error(data.error || `Helper error ${res.status}.`), data);
   return data;
 }

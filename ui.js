@@ -981,7 +981,7 @@ function importRecipe() {
     if (!text) { out.textContent = 'Paste a link or a recipe first.'; return; }
     go.disabled = true;
     box.blur();
-    out.textContent = 'Reading the recipe. This can take up to a minute…';
+    out.textContent = 'Reading the recipe. This can take up to a minute, so keep the app open…';
     try {
       const link = /^\S+$/.test(text) && /^(https?:\/\/|www\.)/i.test(text) ? text.replace(/^www\./i, 'https://www.') : null;
       const got = await api('/recipe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(link ? { url: link } : { text }) });

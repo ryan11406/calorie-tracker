@@ -84,13 +84,13 @@ async function photo(request, env) {
   });
 }
 
-async function gemini(env, parts, responseSchema, say) {
-  const body = JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', responseSchema } });
+async function gemini(env, parts, responseSchema, say, thinkingLevel) {
+  const body = JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', responseSchema, ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}) } });
   const ask = (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body,
-  });
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(60000),
+  }).catch(() => new Response('{}', { status: 503 }));
   let res = await ask(env.GEMINI_MODEL);
-  // An overloaded model gets one try on the lighter free one.
+  // An overloaded or very slow model gets one try on the lighter free one.
   if ((res.status === 500 || res.status === 503) && env.GEMINI_BACKUP_MODEL) res = await ask(env.GEMINI_BACKUP_MODEL);
   if (res.status === 503) throw new Problem(503, say.busy);
   if (res.status === 429) throw new Problem(429, say.used);
@@ -151,15 +151,24 @@ async function readPage(link) {
   if (!/html/i.test(res.headers.get('Content-Type') || '')) throw new Problem(400, 'That link isn’t a web page.');
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  let html = '';
+  const pieces = [];
+  let near = false;
   for (let size = 0; size < 3_000_000;) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    html += decoder.decode(value, { stream: true });
+    const piece = decoder.decode(value, { stream: true });
+    pieces.push(piece);
+    // The recipe's data is usually near the top, so stop once it has all arrived. Only new pieces are searched.
+    const at = near ? 0 : piece.indexOf('recipeIngredient');
+    near ||= at >= 0;
+    if (near && piece.indexOf('</script', Math.max(0, at)) >= 0) {
+      if (fromData(pieces.join(''))) break;
+      near = false;
+    }
   }
   reader.cancel().catch(() => {});
-  return html;
+  return pieces.join('');
 }
 
 const typeIs = (node, name) => [node?.['@type']].flat().includes(name);
@@ -180,22 +189,42 @@ const plainText = (text) => String(text ?? '').replace(/<[^>]*>/g, ' ').replace(
 }).replace(/\s+/g, ' ').trim();
 const steps = (node) => [node].flat(9).filter(Boolean).map((x) => (typeof x === 'string' ? x : steps(x.itemListElement) || x.text || x.name || '')).join('\n');
 
-// Recipe sites publish a tidy copy of the recipe for search engines. Without one, the page's text is used.
-export function recipeText(html) {
-  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
-    let data;
-    try { data = JSON.parse(m[1].trim()); } catch { continue; }
-    const r = findRecipe(data);
+// Recipe sites publish a tidy copy of the recipe for search engines.
+function fromData(html) {
+  for (let at = 0; (at = html.indexOf('application/ld+json', at)) >= 0;) {
+    const start = html.indexOf('>', at) + 1;
+    const end = html.indexOf('</script', start);
+    if (!start || end < 0) return null;
+    at = end;
+    const json = html.slice(start, end);
+    if (!json.includes('recipeIngredient')) continue;
+    let r;
+    try { r = findRecipe(JSON.parse(json)); } catch { continue; }
     if (!r) continue;
     const kcal = Number(/[\d.]+/.exec(String(r.nutrition?.calories ?? ''))?.[0]);
     return {
-      text: [`Title: ${plainText(r.name)}`, `Makes: ${plainText([r.recipeYield].flat().join(', '))}`, 'Ingredients:', ...[r.recipeIngredient].flat().map(plainText), 'Steps:', plainText(steps(r.recipeInstructions))].join('\n'),
+      text: [`Title: ${plainText(r.name)}`, `Makes: ${plainText([r.recipeYield].flat().join(', '))}`, 'Ingredients:', ...[r.recipeIngredient].flat().map(plainText), 'Steps:', plainText(steps(r.recipeInstructions))].join('\n').slice(0, 20000),
       siteKcal: kcal > 0 && kcal < 5000 ? kcal : null,
     };
   }
-  const text = plainText(html.replace(/<(script|style|noscript|svg|nav|footer|header)\b[\s\S]*?<\/\1>/gi, ' '));
-  const at = Math.max(0, text.search(/ingredients/i) - 1500);
-  return { text: text.slice(at, at + 20000), siteKcal: null };
+  return null;
+}
+
+// Without that, the page's own text is used. Only the part around the ingredient list is cleaned up,
+// because the free plan allows 10 ms of processing and whole pages can be megabytes.
+export function recipeText(html) {
+  const tidy = fromData(html);
+  if (tidy) return tidy;
+  let best = { at: 0, score: -1 };
+  const find = /ingredients/gi;
+  for (let m, n = 0; n < 30 && (m = find.exec(html)); n++) {
+    const score = html.slice(m.index, m.index + 12000).split('<li').length;
+    if (score > best.score) best = { at: m.index, score };
+  }
+  const part = html.slice(Math.max(0, best.at - 6000), best.at + 90000);
+  const text = plainText(part.replace(/<(script|style|noscript|svg|nav|footer|header)\b[\s\S]*?<\/\1>/gi, ' '));
+  const title = plainText(/<title[^>]*>([^<]*)/i.exec(html.slice(0, 50000))?.[1]);
+  return { text: `${title}\n${text}`.slice(0, 20000), siteKcal: null };
 }
 
 async function recipe(request, env) {
@@ -208,7 +237,7 @@ async function recipe(request, env) {
     busy: 'Google’s models are busy. Try again in a few minutes.',
     used: 'Google’s free limit is used up for now. Try again later.',
     empty: 'Couldn’t make sense of that recipe. Try pasting just the ingredients and steps.',
-  });
+  }, 'LOW');
   if (!got.ingredients?.length) throw new Problem(422, url ? `Couldn’t find a recipe on that page. ${PASTE}` : 'Couldn’t find a recipe in that text.');
   return { ...got, siteKcal: page.siteKcal };
 }
@@ -428,6 +457,26 @@ const ROUTES = [
   ['DELETE', /^\/data$/, 'data', (_m, _req, env) => wipe(env)],
 ];
 
+// Phones drop a request that stays silent for a minute. Slow answers get a space every few seconds, which JSON ignores.
+const SLOW = ['photo', 'recipe'];
+export async function patient(work, headers, wait = 8000, every = 5000) {
+  let timer;
+  const early = await Promise.race([work.then((value) => ({ value })), new Promise((ok) => { timer = setTimeout(ok, wait); })]);
+  clearTimeout(timer);
+  if (early) return Response.json(early.value, { headers });
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  const send = (text) => writer.write(new TextEncoder().encode(text)).catch(() => {});
+  send(' ');
+  const beat = setInterval(() => send(' '), every);
+  work.catch((e) => ({ error: e instanceof Problem ? e.message : 'Something went wrong in the helper.' })).then(async (value) => {
+    clearInterval(beat);
+    await send(JSON.stringify(value));
+    await writer.close().catch(() => {});
+  });
+  return new Response(readable, { headers: { ...headers, 'Content-Type': 'application/json' } });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -446,6 +495,7 @@ export default {
         const match = pathname.match(pattern);
         if (!match || method !== request.method) continue;
         if (!(await vault(env, { op: 'hit', key: `day:${name}`, limit: DAILY[name], ttl: 86400 }))) throw new Problem(429, 'Daily limit reached. It resets at midnight UTC.');
+        if (SLOW.includes(name)) return await patient(handler(match, request, env), headers);
         return Response.json(await handler(match, request, env), { headers });
       }
       throw new Problem(404, 'Not found.');

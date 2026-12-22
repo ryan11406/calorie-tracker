@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { Vault } from '../helper/src/index.js';
+import worker, { Vault, patient, recipeText } from '../helper/src/index.js';
 import { sign } from '../helper/src/oauth1.js';
 
 const CODE = 'x'.repeat(40);
@@ -210,4 +210,47 @@ test('a site that refuses is reported, not worked around', async () => {
   assert.equal(r.pages.length, 1);
   const none = await importing({ url: 'https://a.example.com/x' }, () => html(PAGE), { title: '', servings: 0, marinadeUsed: 'none', ingredients: [] });
   assert.equal(none.status, 422);
+});
+
+test('big pages stay inside the free plan’s processing time', () => {
+  const junk = Array.from({ length: 6000 }, (_, i) => `<div class="c-${i}"><p>Some text ${i} &amp; more</p><script>window.q=[${i}]</script></div>`).join('\n');
+  const page = `<title>Best stew</title><nav>Ingredients guide</nav>${junk}<h2>Ingredients</h2><ul><li>2 lb beef</li><li>1 onion</li></ul>${junk}`;
+  recipeText(page);
+  const start = process.cpuUsage();
+  const { text } = recipeText(page);
+  const used = process.cpuUsage(start);
+  assert.ok(text.includes('2 lb beef') && text.startsWith('Best stew'));
+  assert.ok((used.user + used.system) / 1000 < 8, `${(used.user + used.system) / 1000} ms`);
+});
+
+test('a slow answer keeps the line open and still delivers', async () => {
+  const later = (value, fail) => new Promise((ok, no) => { setTimeout(() => (fail ? no(new Error('secret detail')) : ok(value)), 60); });
+  const slow = await patient(later({ a: 1 }), {}, 10, 10);
+  const text = await slow.text();
+  assert.match(text, /^ {2,}\{/);
+  assert.deepEqual(JSON.parse(text), { a: 1 });
+  const failed = await (await patient(later(null, true), {}, 10, 10)).json();
+  assert.deepEqual(failed, { error: 'Something went wrong in the helper.' });
+  await assert.rejects(patient(Promise.reject(new Error('fast')), {}, 50));
+});
+
+test('a long page in many pieces is read cheaply, and only as far as needed', async () => {
+  const junk = 'x<p>words</p>'.repeat(200000);
+  const run = async (body) => {
+    let sent = 0;
+    const bytes = new TextEncoder().encode(body);
+    const stream = () => new ReadableStream({ pull(c) { if (sent >= bytes.length) { c.close(); return; } c.enqueue(bytes.slice(sent, sent + 8192)); sent += 8192; } });
+    const go = () => { sent = 0; return importing({ url: 'https://a.example.com/x' }, () => new Response(stream(), { headers: { 'Content-Type': 'text/html' } })); };
+    await go();
+    const start = process.cpuUsage();
+    const r = await go();
+    const used = process.cpuUsage(start);
+    return { r, sent, size: bytes.length, ms: (used.user + used.system) / 1000 };
+  };
+  const top = await run(PAGE + junk);
+  assert.equal(top.r.data.siteKcal, 431);
+  assert.ok(top.sent < 50000, `read ${top.sent}`);
+  const end = await run(junk + PAGE);
+  assert.equal(end.r.data.siteKcal, 431);
+  console.log(`# whole-page read: ${end.ms.toFixed(1)} ms for ${(end.size / 1e6).toFixed(1)} MB in ${Math.ceil(end.size / 8192)} pieces`);
 });
