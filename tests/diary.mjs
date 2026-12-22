@@ -244,3 +244,7 @@ test('a workout that syncs before the day total still counts in full', () => {
   const none = d.energy(person, { active: 100, workouts: [] });
   assert.ok(early.above > 300 && none.above === 0);
 });
+
+test('limits turn red when passed, goals never do', () => {
+  assert.deepEqual([d.tone('sodium', 2400, 2300), d.tone('sodium', 100, 2300), d.tone('fiber', 40, 28), d.tone('protein', 300, 100), d.tone('kcal', 2100, 2000)], ['over', 'limit', 'goal', 'protein', 'over']);
+});

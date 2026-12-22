@@ -145,7 +145,7 @@ function plate(sum, target) {
   let from = 0;
   const arcs = segments.filter(([, v]) => v > 0).map(([k, v]) => {
     const size = (v / full) * 100;
-    const arc = svg('circle', { class: `arc ${k}`, cx: 60, cy: 60, r: 52, pathLength: 100, 'stroke-dasharray': `${size} ${100 - size}`, 'stroke-dashoffset': -from });
+    const arc = svg('circle', { class: `arc ${k}`, cx: 60, cy: 60, r: 52, pathLength: 100, 'stroke-dasharray': `${size > 2 && size < 99.5 ? size - 0.8 : size} 100`, 'stroke-dashoffset': -from });
     from += size;
     return arc;
   });
@@ -161,7 +161,7 @@ const ring = (parts, full) => {
   let from = 0;
   const arcs = parts.filter(([, v]) => v > 0).map(([k, v]) => {
     const size = Math.min(100 - from, (v / full) * 100);
-    const arc = svg('circle', { class: `arc ${k}`, cx: 60, cy: 60, r: 52, pathLength: 100, 'stroke-dasharray': `${size} ${100 - size}`, 'stroke-dashoffset': -from });
+    const arc = svg('circle', { class: `arc ${k}`, cx: 60, cy: 60, r: 52, pathLength: 100, 'stroke-dasharray': `${size > 2 && size < 99.5 ? size - 0.8 : size} 100`, 'stroke-dashoffset': -from });
     from += size;
     return arc;
   });
@@ -178,7 +178,7 @@ function energyPage(sum, partial, t) {
   return el('div', { className: 'dials' },
     dial('Eaten', `${partial.has('kcal') ? '≥' : ''}${whole(eaten)}`, plate(sum, t.kcal), () => sources('kcal', dayEntries())),
     dial('Burned', burned == null ? '–' : whole(burned), ring(e ? [['rest', e.bmr], ['move', e.adjusted + e.tracker], ['work', e.exercise]] : [], e?.total || 1), burnSheet),
-    dial(left !== null && left < 0 ? 'Over' : 'Left', left === null ? '–' : whole(Math.abs(left)), ring(left === null ? [] : left < 0 ? [['over', 1]] : [['work', left]], left < 0 ? 1 : t.kcal || 1), () => (t.kcal ? burnSheet() : showTab('more'))));
+    dial(left !== null && left < 0 ? 'Over' : 'Left', left === null ? '–' : whole(Math.abs(left)), ring(left === null ? [] : left < 0 ? [['over', 1]] : [['kcal', left]], left < 0 ? 1 : t.kcal || 1), () => (t.kcal ? burnSheet() : showTab('more'))));
 }
 
 const SHORT = { kcal: 'Calories', satfat: 'Sat fat' };
@@ -187,7 +187,7 @@ function nutrientBar(k, sum, partial, goal, percent) {
   const amount = `${partial.has(k) ? '≥' : ''}${whole(sum[k])}`;
   return el('button', { type: 'button', className: 'gauge', onclick: () => sources(k, dayEntries()) },
     el('span', {}, el('b', SHORT[k] || label), el('span', percent ? `${amount}${goal ? ` / ${whole(goal)}` : ''}${unit ? ` ${unit}` : ''}` : `${amount} ${unit}`), percent && goal ? el('span', `${Math.round(((sum[k] || 0) / goal) * 100)}%`) : null),
-    bar(['protein', 'carbs', 'fat'].includes(k) ? k : 'other', sum[k], goal));
+    bar(d.tone(k, sum[k], goal), sum[k], goal));
 }
 
 function drawSummary(sum, partial, t) {
@@ -545,12 +545,13 @@ function servingGrams(food, count = 1) {
   return grams < 100 ? Math.round(grams * 10) / 10 : Math.round(grams);
 }
 
-function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, extra = [] }) {
+function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, star, extra = [] }) {
   // Grams are always offered. If the weight isn't known yet, picking grams asks for it once.
   const base = food;
   const needsWeight = food.id !== 'water' && d.gramUnit(food) < 0;
   const gramsAt = needsWeight ? food.servings.length : d.gramUnit(food);
-  const unitBox = select([...food.servings.map((s, i) => [i, s.label]), ...(needsWeight ? [[gramsAt, 'g']] : [])], unit);
+  const named = (s, i) => (i || food.id === 'water' || s.label === 'g' ? s.label : /serving/i.test(s.label) ? s.label.replace(/^1 /, '') : `serving (${s.label})`);
+  const unitBox = select([...food.servings.map((s, i) => [i, named(s, i)]), ...(needsWeight ? [[gramsAt, 'g']] : [])], unit);
   const qtyBox = number(d.round(qty ?? (food.servings[unit].label === 'g' ? 100 : 1)));
   if (qty) qtyBox.value = Math.round(qty * 100) / 100;
   const weighBox = number();
@@ -559,15 +560,26 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', l
   let lastUnit = unit;
   const mealBox = select(d.MEALS.map((m) => [m, m]), d.MEALS.includes(inMeal) ? inMeal : mealNow());
   const preview = el('div', { className: 'preview' });
+  const share = el('div', { className: 'gauges two' });
+  const grams = (v) => (v < 10 ? d.round(v) : Math.round(v)).toLocaleString();
   const draw = () => {
-    const n = d.scale(food.nutrients, (num(qtyBox) || 0) * (food.servings[unitBox.value]?.factor ?? NaN));
-    if (!food.servings[unitBox.value]) { preview.replaceChildren(el('span', 'Enter the weight below to use grams.')); return; }
-const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal || 0;
-    const target = targetsFor(date)?.kcal;
-    const left = target && n.kcal !== undefined ? Math.round(target - day - n.kcal) : null;
-    preview.replaceChildren(el('strong', n.kcal === undefined ? 'Calories not listed' : `${whole(n.kcal)} cal`),
-      ...(left === null ? [] : [el('span', left < 0 ? `${whole(-left)} over for the day` : `leaves ${whole(left)} for the day`)]),
-      el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', k in n ? `${whole(n[k])} g` : 'not listed')))));
+    if (!food.servings[unitBox.value]) { preview.replaceChildren(el('span', 'Enter the weight below to use grams.')); share.replaceChildren(); return; }
+    const n = d.scale(food.nutrients, (num(qtyBox) || 0) * food.servings[unitBox.value].factor);
+    const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal || 0;
+    const target = targetsFor(date) || {};
+    const left = target.kcal && n.kcal !== undefined ? Math.round(target.kcal - day - n.kcal) : null;
+    const energy = MACROS.map(([k, , per]) => (n[k] || 0) * per);
+    const all = energy.reduce((x, y) => x + y, 0);
+    preview.replaceChildren(...(food.id === 'water' ? [el('strong', `${whole(n.water)} fl oz`)] : [
+      el('div', { className: 'facts' }, el('span', { className: 'plate' }, plate(n), el('strong', {}, n.kcal === undefined ? '?' : whole(n.kcal), el('small', 'cal'))),
+        el('div', {}, MACROS.map(([k, label], i) => el('p', { className: k }, el('b', `${label}${all ? ` (${Math.round((energy[i] / all) * 100)}%)` : ''}`), ` ${grams(n[k] || 0)} g`)))),
+      ...(n.kcal === undefined ? [el('span', 'This food doesn’t list its calories.')] : left === null ? [] : [el('span', left < 0 ? `${whole(-left)} over for the day` : `Leaves ${whole(left)} for the day`)])]));
+    // What this amount adds to the day, like the Today bars. A dashed line means the source has no figure.
+    share.replaceChildren(...d.NUTRIENTS.filter(([k]) => k !== 'water').map(([k, label, unit]) => {
+      const goal = target[k] || d.DAILY_VALUES[k];
+      const has = k in n;
+      return el('div', { className: `gauge${has ? '' : ' none'}` }, el('span', {}, el('b', SHORT[k] || label), el('span', `${grams(n[k] || 0)}${unit ? ` ${unit}` : ''}${has && goal ? ` · ${Math.round((n[k] / goal) * 100)}%` : ''}`)), has ? bar(d.tone(k, n[k], goal), n[k], goal) : el('i'));
+    }));
   };
   // Switching to grams keeps the same amount of food; switching back starts at one.
   const pick = () => {
@@ -588,15 +600,9 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
   };
   qtyBox.oninput = draw;
   draw();
-  // Multiples of one serving, whichever unit is showing.
-  const sizes = el('div', { className: 'sizes' }, el('span', 'Servings:'), [0.5, 1, 1.5, 2].map((x) => button(String(x), () => {
-    qtyBox.value = food.servings[unitBox.value]?.label === 'g' ? servingGrams(food, x) : x;
-    draw();
-  }, 'quiet', `${x} serving${x === 1 ? '' : 's'}`)));
-  const one = !needsWeight && food.id !== 'water' && !/^[\d.]* ?g$/.test(food.servings[0].label) ? el('p', { className: 'small one', textContent: `1 serving is ${/^1? ?serving$/i.test(food.servings[0].label) ? '' : `${/^\d/.test(food.servings[0].label) ? '' : '1 '}${food.servings[0].label}, `}${servingGrams(food)} g` }) : null;
-  sheet(title, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })),
+  sheet(title, el('div', { className: 'pair named' }, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })), star),
     food.brief ? el('p', { className: 'small', textContent: `Calories and macros only.${food.why ? ` ${food.why}` : ''}` }) : null,
-    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, sizes, one, hideMeal ? null : field('Meal', mealBox),
+    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, hideMeal ? null : field('Meal', mealBox),
     el('div', { className: 'row' }, ...[[label, save, ''], ...(also ? [[also.label, also.save, 'quiet']] : [])].map(([text, run, look]) => button(text, async () => {
       const q = num(qtyBox);
       if (!food.servings[unitBox.value]) { weighBox.focus(); return; }
@@ -606,7 +612,8 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
       const saved = food !== base && state.foods.find((f) => f.id === food.id);
       if (saved) await put('foods', { ...saved, servings: food.servings, weight: food.weight });
       await run(Number(unitBox.value), q, mealBox.value, food);
-    }, look)), extra));
+    }, look)), extra),
+    food.id === 'water' ? null : el('h3', targetsFor(date)?.kcal ? 'Share of your day' : 'Nutrients'), food.id === 'water' ? null : share);
 }
 
 // Opens the sheet straight away, so a tap always shows something, even with the keyboard up.
@@ -624,6 +631,19 @@ async function ready(food) {
   return { ...d.fillFood(food, details), why };
 }
 
+function starButton(food, on) {
+  const b = button(on ? '★' : '☆', async () => {
+    const saved = state.foods.find((f) => f.id === food.id) || food;
+    on = !saved.favorite;
+    await put('foods', { ...saved, favorite: on });
+    b.textContent = on ? '★' : '☆';
+    b.setAttribute('aria-pressed', String(on));
+    await changed();
+  }, 'round quiet star', 'Favorite');
+  b.setAttribute('aria-pressed', String(!!on));
+  return b;
+}
+
 export async function addFood(asked, onDone) {
   let food;
   try { food = await ready(asked); } catch (e) { sheet('Something went wrong', el('p', e.message)); return; }
@@ -638,13 +658,7 @@ export async function addFood(asked, onDone) {
     ...(g >= 0 ? { unit: g, qty: inGrams } : before),
     save: async (unit, qty, m, weighed) => { meal = m; await log(weighed, unit, qty, m); onDone?.(); },
     also: { label: 'Add to plate', save: async (unit, qty, m, weighed) => { meal = m; await trayAdd(toItem(weighed, unit, qty)); drawFinder(); onDone?.(); } },
-    extra: [button(fav ? 'Remove favorite' : 'Add to favorites', async (e) => {
-      const saved = state.foods.find((f) => f.id === food.id) || food;
-      const on = !saved.favorite;
-      await put('foods', { ...saved, favorite: on });
-      e.target.textContent = on ? 'Remove favorite' : 'Add to favorites';
-      await changed();
-    })],
+    star: starButton(food, fav),
   });
 }
 

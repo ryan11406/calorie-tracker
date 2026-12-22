@@ -7,6 +7,12 @@ export const NUTRIENTS = [
 ];
 // FDA Daily Values for adults, used for the Nutrients bars where you have no target of your own.
 export const DAILY_VALUES = { fiber: 28, satfat: 20, sodium: 2300, potassium: 4700, calcium: 1300, iron: 18, vitaminD: 20 };
+// Which colour a nutrient wears: its own for calories and macros, else one for goals and one for limits.
+const LIMITS = ['sugar', 'satfat', 'sodium'];
+export function tone(key, value = 0, goal = 0) {
+  if (goal && value > goal && (key === 'kcal' || LIMITS.includes(key))) return 'over';
+  return ['kcal', 'protein', 'carbs', 'fat'].includes(key) ? key : LIMITS.includes(key) ? 'limit' : 'goal';
+}
 export const KEYS = NUTRIENTS.map(([k]) => k);
 export const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
 export const OUNCE = 28.349523;

@@ -115,7 +115,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const moved = inRange.length > 1 ? inRange.at(-1).trend - inRange[0].trend : null;
   const drift = latest && state.profile && Math.abs(latest.trend - state.profile.weightLb) >= 2;
   const weight = card({
-    title: 'Weight', line: true, unit: 'lb', color: 'blue', top: [button('Log weight', logWeight)],
+    title: 'Weight', line: true, unit: 'lb', color: 'goal', top: [button('Log weight', logWeight)],
     big: latest ? `${d.round(latest.trend)} lb` : '', small: moved === null ? 'smoothed trend' : `${moved > 0 ? '+' : moved < 0 ? '−' : ''}${d.round(Math.abs(moved))} lb in ${range} days`,
     points: days.map((day) => ({ day, value: at.get(day)?.lb ?? null, trend: at.get(day)?.trend ?? null })),
     ref: state.profile?.goalLb && latest ? { name: 'Goal', value: state.profile.goalLb } : null,
@@ -141,12 +141,12 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const open = window.scrollY;
   root.replaceChildren(ranges, weight,
     card({
-      title: 'Calories eaten', extra: eatenHere.length ? [where('kcal')] : [], unit: 'cal', color: 'blue', big: eaten === null ? '—' : `${whole(eaten)} a day`, small: `${logged.length} of ${past.length} days logged`,
+      title: 'Calories eaten', extra: eatenHere.length ? [where('kcal')] : [], unit: 'cal', color: 'kcal', big: eaten === null ? '—' : `${whole(eaten)} a day`, small: `${logged.length} of ${past.length} days logged`,
       points: show(table, (r) => (r.logged ? r.sum.kcal ?? null : null)).map((p) => ({ ...p, partial: p.rows.some((r) => r.partial.has('kcal')) })),
       ref: goal ? { name: 'Average target', value: goal } : null, empty: 'Nothing logged in this range yet.',
     }),
     card({
-      title: state.profile ? 'Calories burned' : 'Active calories burned', unit: 'cal', color: 'blue', big: burned === null ? '—' : `${whole(burned)} a day`,
+      title: state.profile ? 'Calories burned' : 'Active calories burned', unit: 'cal', color: 'burned', big: burned === null ? '—' : `${whole(burned)} a day`,
       small: state.profile && active !== null ? `${whole(active)} of it from activity` : 'from Google Health',
       points: show(table, spent), empty: 'No activity synced for this range yet.',
     }),
@@ -156,7 +156,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
       points: show(table, balance), empty: state.profile ? 'This needs a finished day with both food and Google Health activity.' : 'Finish About you in Settings to see this.',
     }),
     card({
-      title: 'Nutrients', top: [choose], extra: eatenHere.length ? [where(nutrient)] : [], unit, color: 'blue', big: average === null ? '—' : `${whole(average)} ${unit} a day`, small: title,
+      title: 'Nutrients', top: [choose], extra: eatenHere.length ? [where(nutrient)] : [], unit, color: d.tone(nutrient), big: average === null ? '—' : `${whole(average)} ${unit} a day`, small: title,
       points: show(table, amount).map((p) => ({ ...p, partial: unsure(p) })), ref: aim ? { name: nutrient === 'sodium' ? 'Limit' : 'Target', value: aim } : null, empty: `No ${title.toLowerCase()} recorded in this range.`,
     }),
     el('p', { className: 'small', textContent: `Averages leave out today, since it isn’t finished.${weekly ? ' At 90 days, each column is one week’s daily average.' : ''}` }));

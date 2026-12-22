@@ -1,7 +1,8 @@
-/* Standard dark: black ground, gray cards, white controls. Color is kept for data.
-   Orange, blue and teal pass color-blind and contrast checks on the card color. */
-:root { color-scheme:dark; --bg:#000; --card:#1c1c1e; --raise:#2c2c2e; --ink:#f5f5f7; --soft:#a1a1a8; --line:#38383a; --accent:#f5f5f7; --on:#000; --link:#6aabf1; --ok:#30d158; --bad:#ff6961;
-  --protein:#e76624; --carbs:#338ced; --fat:#00a888; --other:#77777d; --num:ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
+/* Standard dark: black ground, slate cards, white controls. Color is kept for data.
+   Each thing keeps one color everywhere: calories violet, burned pink, protein orange, carbs blue, fat teal,
+   nutrients to reach green, nutrients to limit amber. The macro trio passes color-blind and contrast checks. */
+:root { color-scheme:dark; --bg:#000; --card:#1c1d26; --raise:#2b2d39; --ink:#f5f5f7; --soft:#a6a9b8; --line:#3a3c4a; --accent:#f5f5f7; --on:#000; --link:#6aabf1; --ok:#30d158; --bad:#ff6961;
+  --protein:#e76624; --carbs:#338ced; --fat:#00a888; --other:#7d8090; --kcal:#9887ef; --burned:#e24d8b; --goal:#2fae4d; --limit:#d28e05; --star:#f5b83d; --num:ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust:100%; }
 main { max-width:34rem; margin:0 auto; padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 104px); }
@@ -48,8 +49,7 @@ video { width:100%; border-radius:14px; margin-bottom:10px; aspect-ratio:4/3; ob
 .plate circle { fill:none; }
 .rim { stroke:var(--line); stroke-width:9; }
 .arc { stroke-width:9; }
-.arc.protein { stroke:var(--protein); } .arc.carbs { stroke:var(--carbs); } .arc.fat { stroke:var(--fat); } .arc.other { stroke:var(--other); }
-.arc.rest { stroke:#636368; } .arc.move { stroke:#a1a1a8; } .arc.work { stroke:var(--ink); } .arc.over { stroke:var(--bad); }
+.arc { stroke:var(--dot); }
 .plate strong { position:absolute; inset:0; display:grid; place-content:center; color:var(--ink); font:700 1.4rem/1 var(--num); font-variant-numeric:tabular-nums; }
 /* The gear sits at the right without pushing the day off center. */
 .dated { display:grid; grid-template-columns:minmax(44px, 1fr) 44px minmax(0, 9rem) 44px minmax(44px, 1fr); gap:0; margin-bottom:8px; }
@@ -78,7 +78,7 @@ video { width:100%; border-radius:14px; margin-bottom:10px; aspect-ratio:4/3; ob
 .pip[aria-current=true]::before { background:var(--ink); }
 .keyed { display:grid; grid-template-columns:10px 1fr; gap:0 10px; align-items:center; }
 .keyed i { width:10px; height:10px; border-radius:50%; }
-.keyed .rest { background:#636368; } .keyed .move { background:#a1a1a8; } .keyed .work { background:var(--ink); }
+.keyed i { background:var(--dot); }
 
 #scan-view { width:100%; max-width:none; height:100dvh; max-height:none; margin:0; padding:0; border-radius:0; background:#000; }
 #scan-view[open] { display:flex; flex-direction:column; }
@@ -104,7 +104,7 @@ video { width:100%; border-radius:14px; margin-bottom:10px; aspect-ratio:4/3; ob
 progress { display:block; width:100%; height:6px; margin-top:4px; border:0; border-radius:3px; overflow:hidden; background:var(--line); -webkit-appearance:none; appearance:none; color:var(--other); }
 progress::-webkit-progress-bar { background:var(--line); }
 progress::-webkit-progress-value { background:currentColor; border-radius:3px; }
-progress.protein { color:var(--protein); } progress.carbs { color:var(--carbs); } progress.fat { color:var(--fat); }
+progress { color:var(--dot, var(--other)); }
 summary { min-height:44px; padding:12px 0 6px; color:var(--soft); font-size:.95rem; }
 
 .item { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; background:transparent; color:var(--ink); border:0; border-top:1px solid var(--line); border-radius:0; text-align:left; font-weight:400; padding:9px 0; }
@@ -124,7 +124,7 @@ summary { min-height:44px; padding:12px 0 6px; color:var(--soft); font-size:.95r
 #tools { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
 #tools button { display:grid; justify-items:center; gap:4px; padding:10px 2px; font-size:.8rem; background:var(--card); color:var(--ink); border-color:transparent; }
 #tools svg { width:26px; height:26px; fill:none; stroke:var(--accent); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-#tools svg { stroke:var(--ink); }
+#tools svg { stroke:var(--kcal); }
 #tools button[aria-expanded="true"] { border-color:var(--accent); }
 
 dialog { width:min(34rem, 100%); max-width:100%; max-height:88dvh; margin:auto auto 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px); background:var(--card); color:var(--ink); border:0; border-radius:24px 24px 0 0; }
@@ -135,13 +135,15 @@ dialog p .small { display:block; }
 .preview > span { margin-left:8px; color:var(--soft); }
 .preview .macros { margin-top:10px; }
 .preview .macros span::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--dot); }
-.protein { --dot:var(--protein); } .carbs { --dot:var(--carbs); } .fat { --dot:var(--fat); }
+.protein { --dot:var(--protein); } .carbs { --dot:var(--carbs); } .fat { --dot:var(--fat); } .other { --dot:var(--other); }
+.kcal { --dot:var(--kcal); } .goal { --dot:var(--goal); } .limit { --dot:var(--limit); } .over { --dot:var(--bad); }
+.rest { --dot:#9c5575; } .move, .burned { --dot:var(--burned); } .work { --dot:#f9bcd3; }
 
 nav { position:fixed; bottom:0; left:0; right:0; display:grid; grid-template-columns:1fr 58px 1fr; justify-items:center; align-items:center; padding:6px 8px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
 nav button { width:100%; max-width:7rem; display:grid; justify-items:center; gap:2px; padding:6px 0; font-size:.75rem; background:transparent; color:var(--soft); border-color:transparent; }
 nav svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-nav button[aria-current="page"] { color:var(--ink); }
-nav #nav-add { flex:none; width:54px; height:54px; padding:0; align-content:center; border-radius:50%; background:var(--accent); color:var(--on); font-size:2rem; line-height:1; }
+nav button[aria-current="page"] { color:var(--kcal); }
+nav #nav-add { flex:none; width:54px; height:54px; padding:0; align-content:center; border-radius:50%; background:var(--kcal); border-color:var(--kcal); color:var(--on); font-size:2rem; line-height:1; }
 #toast { max-width:32rem; margin:0 auto; position:fixed; left:16px; right:16px; bottom:calc(env(safe-area-inset-bottom) + 88px); display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--raise); color:var(--ink); border:1px solid var(--line); border-radius:16px; padding:8px 8px 8px 16px; }
 #toast button { background:transparent; color:inherit; border-color:currentColor; }
 [hidden] { display:none !important; }
@@ -171,8 +173,8 @@ nav #nav-add { flex:none; width:54px; height:54px; padding:0; align-content:cent
 .chart .zero { stroke:var(--soft); stroke-width:1; }
 .chart .ref { stroke:var(--soft); stroke-width:1.5; stroke-dasharray:6 4; }
 .chart .cursor { stroke:var(--other); stroke-width:1; }
-.mark.blue { fill:var(--carbs); } .mark.orange { fill:var(--protein); }
-.chart .trend { fill:none; stroke:var(--carbs); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.mark { fill:var(--dot); } .mark.blue { --dot:var(--carbs); } .mark.orange { --dot:var(--protein); }
+.chart .trend { fill:none; stroke:var(--goal); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
 .chart .dot-raw { fill:var(--other); }
 .key { display:flex; align-items:center; gap:8px; margin:4px 0 0; }
 .dash { width:20px; border-top:1.5px dashed var(--soft); }
@@ -194,10 +196,20 @@ dialog .pair + .pair { border-top:1px solid var(--line); }
 dialog .pair > span .small { display:block; }
 dialog .pair > .quiet, dialog .pair > button:not(.item) { flex:none; padding-left:12px; padding-right:12px; }
 dialog .pair > .round { padding:0 !important; }
-.sizes { display:grid; grid-template-columns:auto repeat(4, 1fr); gap:8px; align-items:center; margin:12px 0 16px; }
-.sizes span { padding-right:4px; color:var(--soft); }
-.sizes button { min-width:0; margin:0; padding-left:0; padding-right:0; }
-.sizes + .one { margin:-8px 0 16px; }
 dialog .pair > label { align-self:flex-start; }
 #water { white-space:pre-line; }
 @media (max-width:360px) { .dated h1 { font-size:1.1rem; } }
+.facts { display:grid; grid-template-columns:104px 1fr; gap:18px; align-items:center; }
+.facts strong small { display:block; margin-top:3px; color:var(--soft); font:400 .8rem/1 -apple-system, system-ui, sans-serif; text-align:center; }
+.facts p { margin:0; padding:3px 0; font-variant-numeric:tabular-nums; }
+.facts b { color:color-mix(in srgb, var(--dot) 75%, white); font-weight:600; }
+.preview > .facts + span { display:block; margin-top:10px; color:var(--soft); font-size:.9rem; }
+.named p { margin:0; }
+.star { color:var(--star); font-size:1.5rem; }
+dialog h3 { margin:18px 0 6px; font-size:1rem; }
+.gauge.none { opacity:.55; }
+.gauge i { display:block; height:0; margin-top:7px; border-top:2px dashed var(--line); }
+dialog select { text-overflow:ellipsis; }
+.named { margin-bottom:12px; }
+.gauge b { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+@media (max-width:360px) { .facts { grid-template-columns:88px 1fr; gap:12px; font-size:.95rem; } dialog .gauge { font-size:.78rem; } dialog .gauge > span { gap:4px; } }
