@@ -118,6 +118,13 @@ function sheet(title, ...content) {
   const box = $('sheet');
   box.replaceChildren(el('h2', {}, title, button('Close', () => box.close())), ...content.flat(9).filter((x) => x != null));
   if (!box.open) box.showModal();
+  box.scrollTop = 0;
+  return box;
+}
+// A sheet opened from another sheet has Back where Close would be, so nothing unfinished is lost.
+function subSheet(back, title, ...content) {
+  const box = sheet(title, ...content);
+  box.querySelector('h2 button').replaceWith(button('Back', back));
   return box;
 }
 
@@ -455,17 +462,17 @@ async function replaceItem(i, food) {
 }
 
 // Choose a food from every source. Used when a photo match is wrong or missing.
-function pickFood(query, onPick, { local = false, back = openTray, backText = 'Back to your plate' } = {}) {
+function pickFood(query, onPick, { local = false, back = openTray } = {}) {
   const box = el('input', { type: 'search', value: query, spellcheck: false, autocomplete: 'off' });
   box.setAttribute('autocorrect', 'off');
-  const list = el('div');
+  const list = el('div', { className: 'found' });
   let turn = 0;
   const choose = async (food) => { const full = await ready(food); if (!full) return; await onPick(full); back(); };
   const line = (food, detail) => el('button', { type: 'button', className: 'item', onclick: () => choose(food) }, el('span', {}, food.name, el('span', { className: 'small', textContent: detail })));
   const find = async () => {
     const run = ++turn;
     const q = box.value.trim();
-    const near = d.search([...state.foods.filter((f) => !local || !d.isRemote(f)), ...await genericFoods()], q, local ? 15 : 8).map((f) => line(f, `${perServing(f)} · ${f.source}`));
+    const near = d.search([...state.foods.filter((f) => !local || !d.isRemote(f)), ...await genericFoods()], q, local ? 15 : 8).map((f) => line(f, `${perServing(f)} · ${f.source === 'USDA FoodData Central' ? 'USDA' : f.source}`));
     await still();
     if (run !== turn) return;
     if (local) { list.replaceChildren(...near, ...(near.length ? [] : [say('Nothing matches. Try a simpler word, or save it first with My own or a barcode.')])); return; }
@@ -479,7 +486,7 @@ function pickFood(query, onPick, { local = false, back = openTray, backText = 'B
     } catch (e) { if (run === turn) list.replaceChildren(...near, say(e.message)); }
   };
   box.oninput = find;
-  sheet('Find the right food', box, list, button(backText, back));
+  subSheet(back, 'Find the right food', box, list);
   find();
 }
 
@@ -1017,8 +1024,25 @@ function importRecipe() {
     el('p', { className: 'small', textContent: 'The text goes to Google’s free Gemini to sort the ingredients. If it’s busy, the app reads the recipe itself. Calories always come from the food database.' }));
 }
 
-function recipeSheet(r) {
-  const again = () => recipeSheet(r);
+// An unfinished recipe is kept on the phone until it's saved or discarded.
+let unfinished = null;
+async function keepDraft(r) {
+  unfinished = r && r.items.length ? r : null;
+  await store.set('recipeDraft', unfinished ? structuredClone(unfinished) : null);
+  drawDraft();
+}
+function drawDraft() {
+  const b = $('resume-recipe');
+  b.hidden = !unfinished;
+  if (unfinished) b.textContent = `Continue “${unfinished.name || 'your recipe'}”`;
+}
+
+function recipeSheet(r, at = 0) {
+  let place = 0;
+  let timer;
+  const touch = () => { r.touched = true; clearTimeout(timer); timer = setTimeout(() => keepDraft(r), 300); };
+  const again = () => { touch(); recipeSheet(r, $('sheet').scrollTop); };
+  const pick = (query, onPick) => { place = $('sheet').scrollTop; pickFood(query, (food) => { onPick(food); touch(); }, { local: true, back: () => recipeSheet(r, place) }); };
   const weightOf = (i) => (i.food ? d.itemGrams(i) : i.grams) || 0;
   const share = () => {
     const total = r.items.filter((i) => i.marinade).reduce((t, i) => t + weightOf(i), 0);
@@ -1042,18 +1066,18 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
         : r.meat > 0 ? `Counting ${part} of the marinade. Meat holds about ${d.UPTAKE * 100}% of its raw weight: ${d.UPTAKE * 100}% of ${Math.round(r.meat)} g is ${Math.round(r.meat * d.UPTAKE)} g. Weigh what’s left over for a better number.`
           : `Counting ${part} of the marinade, a rough guess until you enter the raw meat weight.`;
   };
-  const bind = (key, value) => { const box = number(value); box.oninput = () => { r[key] = num(box); draw(); }; return box; };
+  const bind = (key, value) => { const box = number(value); box.oninput = () => { r[key] = num(box); touch(); draw(); }; return box; };
   const name = el('input', { value: r.name });
-  name.oninput = () => { r.name = name.value; };
+  name.oninput = () => { r.name = name.value; touch(); };
 
   const line = (i) => {
     const drop = button('×', () => { r.items = r.items.filter((x) => x !== i); again(); }, 'round quiet', `Remove ${i.food?.name || i.name}`);
-    const swap = button(i.food ? 'Swap' : 'Find', () => pickFood(i.food ? i.food.name.split(',')[0] : i.name, (food) => { Object.assign(i, inGrams(food, weightOf(i))); }, { local: true, back: again, backText: 'Back to the recipe' }), i.food ? 'quiet' : '');
+    const swap = button(i.food ? 'Swap' : 'Find', () => pick(i.food ? i.food.name.split(',')[0] : i.name, (food) => { Object.assign(i, inGrams(food, weightOf(i)), { rough: false }); }), i.food ? 'quiet' : '');
     const soak = button('Marinade', () => { i.marinade = !i.marinade; again(); }, 'quiet');
     soak.setAttribute('aria-pressed', String(!!i.marinade));
     const qty = number(i.food ? i.qty : i.grams);
     qty.setAttribute('aria-label', `Amount of ${i.food?.name || i.name}`);
-    qty.oninput = () => { if (i.food) i.qty = num(qty) || 0; else i.grams = num(qty); i.rough = false; draw(); };
+    qty.oninput = () => { if (i.food) i.qty = num(qty) || 0; else i.grams = num(qty); i.rough = false; touch(); draw(); };
     return el('div', { className: 'ing' }, el('div', {}, el('span', i.food?.name || i.name), el('span', { className: 'small', textContent: i.food ? `${i.rough ? (i.qty > 0 ? 'Rough weight, please check · ' : 'No weight given, so not counted · ') : ''}${i.line || ''}` : `No match yet, so not counted${i.line ? ` · ${i.line}` : ''}` })),
       el('div', { className: 'row' }, qty, el('span', { className: 'small', textContent: i.food ? i.food.servings[i.unit].label : 'g' }), soak, swap, drop));
   };
@@ -1066,20 +1090,24 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
     el('div', { className: 'pair' }, field('Servings it makes', bind('portions', r.portions)), field('Finished weight, g', bind('cooked', r.cooked))),
     el('p', { className: 'small', textContent: `${r.fresh ? 'The weights are estimates, so check the big ones. ' : ''}Weigh the finished dish if you can. Left blank, it adds up the ingredients.` }),
     el('h3', 'Ingredients'), plainOnes.map(line),
-    button('Add an ingredient', () => pickFood('', (food) => { r.items.push(inGrams(food)); }, { local: true, back: again, backText: 'Back to the recipe' })),
+    button('Add an ingredient', () => pick('', (food) => { r.items.push(inGrams(food)); })),
     soaking.length ? [el('h3', 'Marinade'), soaking.map(line), field('After marinating, the rest is', mode),
       r.usesAll && r.mode !== 'all' ? el('p', { className: 'hint', textContent: 'This recipe seems to cook or serve the leftover marinade. If you do that, choose “Cooked into the dish”.' }) : null,
       r.mode === 'all' ? null : el('div', { className: 'pair' }, field('Raw meat weight, g', bind('meat', r.meat)), field('Leftover marinade, g', bind('leftover', r.leftover))), kept] : null,
     error, button('Save recipe', async () => {
       if (!r.name.trim() || !(r.portions > 0) || !r.items.some((i) => i.food && i.qty > 0)) { error.textContent = 'It needs a name, servings and at least one ingredient with an amount.'; return; }
-      const { fresh, plain, usesAll, ...keepers } = r;
+      clearTimeout(timer);
+      const { fresh, plain, usesAll, touched, ...keepers } = r;
       const old = state.foods.find((f) => f.id === r.id);
       const food = { ...build(), favorite: old?.favorite, recipe: { ...keepers, name: r.name.trim() } };
       await put('foods', food);
+      await keepDraft(null);
       await changed();
       addFood(food);
-    }, 'wide'), r.url ? el('p', { className: 'small' }, el('a', { href: r.url, target: '_blank', rel: 'noreferrer', textContent: 'Open the original recipe' })) : null);
+    }, 'wide'), r.fresh || r.touched ? button('Discard changes', async () => { clearTimeout(timer); $('sheet').close(); await keepDraft(null); toast('Recipe discarded.', async () => { recipeSheet(r); touch(); }); }, 'danger wide') : null, r.url ? el('p', { className: 'small' }, el('a', { href: r.url, target: '_blank', rel: 'noreferrer', textContent: 'Open the original recipe' })) : null);
   draw();
+  $('sheet').scrollTop = at;
+  if (r.fresh && !r.touched) touch();
 }
 
 // ---- Metrics ----
@@ -1350,6 +1378,9 @@ export async function start(callHelper) {
   $('new-food').onclick = () => newFood();
   $('new-recipe').onclick = () => recipeSheet(blankRecipe());
   $('import-recipe').onclick = importRecipe;
+  $('resume-recipe').onclick = () => recipeSheet(unfinished);
+  unfinished = (await store.get('recipeDraft')) || null;
+  drawDraft();
   wireBackup();
   drawDay();
   drawTray();
