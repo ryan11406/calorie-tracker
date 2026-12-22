@@ -1014,7 +1014,7 @@ function importRecipe() {
         const names = [i.names || []].flat().map(String).filter(Boolean);
         const food = d.matchIngredient(pool, names);
         const rest = { line: String(i.line || names[0] || ''), marinade: !!i.marinade };
-        return food ? { ...inGrams(food, i.grams), ...rest } : { name: names.at(-1) || rest.line, grams: i.grams, ...rest };
+        return food ? { ...inGrams(food, d.isUncooked(food) && i.raw > 0 ? i.raw : i.grams), ...rest } : { name: names.at(-1) || rest.line, grams: i.grams, ...rest };
       });
       const soaked = (got.ingredients || []).filter((i) => i.soaked).reduce((t, i) => t + (Number(i.raw) || 0), 0);
       recipeSheet({ ...base, name: String(got.title || 'Imported recipe'), portions: got.servings > 0 ? Math.round(got.servings) : 4, items, meat: soaked ? Math.round(soaked) : undefined, usesAll: got.marinadeUsed === 'all' });
@@ -1057,6 +1057,7 @@ function recipeSheet(r, at = 0) {
   const draw = () => {
     const n = build().nutrients;
     const { total, keep } = share();
+    shown.forEach((update) => update(keep));
     totals.replaceChildren(el('div', { className: 'facts' }, el('span', { className: 'plate' }, plate(n), el('strong', {}, whole(n.kcal), el('small', 'cal'))),
       el('div', {}, MACROS.map(([k, label]) => el('p', { className: k }, el('b', label), ` ${whole(n[k])} g`)))),
     el('span', `Per serving.${r.siteKcal ? ` The recipe’s site says ${whole(r.siteKcal)} cal.` : ''}`));
@@ -1070,7 +1071,14 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
   const name = el('input', { value: r.name });
   name.oninput = () => { r.name = name.value; touch(); };
 
+  const shown = [];
+  const kcalOf = (i, keep) => (i.food && i.qty > 0 ? (d.entryNutrients(i).kcal ?? 0) * (i.marinade ? keep : 1) : 0);
   const line = (i) => {
+    const kcal = el('span', { className: 'kcal-of' });
+    shown.push((keep) => {
+      const all = kcalOf(i, 1);
+      kcal.replaceChildren(i.food && i.qty > 0 ? `${whole(kcalOf(i, keep))} cal` : '–', ...(i.marinade && keep < 0.995 && all >= 1 ? [el('small', `of ${whole(all)}`)] : []));
+    });
     const drop = button('×', () => { r.items = r.items.filter((x) => x !== i); again(); }, 'round quiet', `Remove ${i.food?.name || i.name}`);
     const swap = button(i.food ? 'Swap' : 'Find', () => pick(i.food ? i.food.name.split(',')[0] : i.name, (food) => { Object.assign(i, inGrams(food, weightOf(i)), { rough: false }); }), i.food ? 'quiet' : '');
     const soak = button('Marinade', () => { i.marinade = !i.marinade; again(); }, 'quiet');
@@ -1078,9 +1086,10 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
     const qty = number(i.food ? i.qty : i.grams);
     qty.setAttribute('aria-label', `Amount of ${i.food?.name || i.name}`);
     qty.oninput = () => { if (i.food) i.qty = num(qty) || 0; else i.grams = num(qty); i.rough = false; touch(); draw(); };
-    return el('div', { className: 'ing' }, el('div', {}, el('span', i.food?.name || i.name), el('span', { className: 'small', textContent: i.food ? `${i.rough ? (i.qty > 0 ? 'Rough weight, please check · ' : 'No weight given, so not counted · ') : ''}${i.line || ''}` : `No match yet, so not counted${i.line ? ` · ${i.line}` : ''}` })),
+    return el('div', { className: 'ing' }, el('div', { className: 'ing-top' }, el('div', {}, el('span', i.food?.name || i.name), el('span', { className: 'small', textContent: i.food ? `${i.rough ? (i.qty > 0 ? 'Rough weight, please check · ' : 'No weight given, so not counted · ') : ''}${i.line || ''}` : `No match yet, so not counted${i.line ? ` · ${i.line}` : ''}` })), kcal),
       el('div', { className: 'row' }, qty, el('span', { className: 'small', textContent: i.food ? i.food.servings[i.unit].label : 'g' }), soak, swap, drop));
   };
+  const heading = (text, items) => { const sum = el('span'); shown.push((keep) => { sum.textContent = `${whole(items.reduce((t, i) => t + kcalOf(i, keep), 0))} cal`; }); return el('h3', { className: 'sums' }, text, sum); };
   const plainOnes = r.items.filter((i) => !i.marinade);
   const soaking = r.items.filter((i) => i.marinade);
   const mode = select([['drained', 'Drained, leftovers thrown out'], ['all', 'Cooked into the dish or served']], r.mode);
@@ -1088,12 +1097,12 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
   const error = el('p', { className: 'small bad' });
   sheet(r.fresh ? 'Check this recipe' : 'Recipe', r.plain ? el('p', { className: 'hint', textContent: 'Google was unavailable, so the app read this one by itself. Check each line, and that the right ones are marked Marinade.' }) : null, field('Name', name), totals,
     el('div', { className: 'pair' }, field('Servings it makes', bind('portions', r.portions)), field('Finished weight, g', bind('cooked', r.cooked))),
-    el('p', { className: 'small', textContent: `${r.fresh ? 'The weights are estimates, so check the big ones. ' : ''}Weigh the finished dish if you can. Left blank, it adds up the ingredients.` }),
-    el('h3', 'Ingredients'), plainOnes.map(line),
-    button('Add an ingredient', () => pick('', (food) => { r.items.push(inGrams(food)); })),
-    soaking.length ? [el('h3', 'Marinade'), soaking.map(line), field('After marinating, the rest is', mode),
+    el('p', { className: 'small', textContent: `${r.fresh ? 'The weights are estimates, so check the big ones. ' : ''}Finished weight only matters if you log this in grams. Left blank, it adds up the ingredients, which is usually more than the cooked dish weighs.` }),
+    heading('Ingredients', plainOnes), el('p', { className: 'small under', textContent: 'Calories here are for the whole recipe.' }), plainOnes.map(line),
+    soaking.length ? [heading('Marinade', soaking), soaking.map(line), field('After marinating, the rest is', mode),
       r.usesAll && r.mode !== 'all' ? el('p', { className: 'hint', textContent: 'This recipe seems to cook or serve the leftover marinade. If you do that, choose “Cooked into the dish”.' }) : null,
       r.mode === 'all' ? null : el('div', { className: 'pair' }, field('Raw meat weight, g', bind('meat', r.meat)), field('Leftover marinade, g', bind('leftover', r.leftover))), kept] : null,
+    button('Add an ingredient', () => pick('', (food) => { r.items.push(inGrams(food)); })),
     error, button('Save recipe', async () => {
       if (!r.name.trim() || !(r.portions > 0) || !r.items.some((i) => i.food && i.qty > 0)) { error.textContent = 'It needs a name, servings and at least one ingredient with an amount.'; return; }
       clearTimeout(timer);

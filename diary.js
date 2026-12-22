@@ -271,9 +271,13 @@ export function search(foods, query, limit = 30) {
 // Matches a recipe ingredient to a food, or to nothing: a wrong match is worse than asking.
 const FILLER = new Set(['raw', 'cooked', 'fresh', 'freshly', 'dried', 'dry', 'plain', 'whole', 'large', 'small', 'medium', 'ground', 'general', 'and', 'or', 'of', 'the', 'with', 'in', 'from', 'spice', 'kosher', 'sea', 'table']);
 const GROUPS = new Set(['fish', 'beef', 'pork', 'cheese', 'sugar', 'cream', 'yogurt', 'egg', 'pasta', 'noodle', 'bean', 'nut', 'seed', 'lamb', 'shellfish', 'potato', 'pepper', 'all', 'purpose'].map((w) => stem(w)));
+// A recipe gives an uncooked and a cooked weight; the one to use depends on which food was matched.
+export const isUncooked = (food) => /raw weight$|(?<!from )\braw$|, dry$/i.test(food.name);
 export function matchIngredient(foods, names) {
   const split = (text) => text.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
   for (const name of names) {
+    const exact = foods.find((f) => f.name.toLowerCase() === name.trim().toLowerCase());
+    if (exact) return exact;
     const words = split(name);
     const key = words.filter((w) => !FILLER.has(w));
     if (!key.length) continue;

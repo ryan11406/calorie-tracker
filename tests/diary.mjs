@@ -296,3 +296,9 @@ test('raw weights come second unless asked for', () => {
   assert.equal(top('dry pasta'), 'Pasta, dry');
   assert.equal(top('salt'), 'Salt');
 });
+
+test('uncooked foods take the uncooked weight', () => {
+  const pick = (...names) => d.matchIngredient(generic, names);
+  assert.equal(pick('Ahi tuna, raw weight', 'Fish, tuna, cooked').name, 'Ahi tuna, raw weight');
+  assert.ok(d.isUncooked(pick('Ahi tuna, raw weight')) && d.isUncooked(pick('Pasta, dry')) && !d.isUncooked(pick('Fish, tuna, cooked')) && !d.isUncooked(pick('Olive oil')) && !d.isUncooked(pick('Chicken thigh, baked or broiled, skin not eaten')));
+});

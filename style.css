@@ -227,3 +227,11 @@ dialog select { text-overflow:ellipsis; }
 .found { margin-top:10px; }
 .found > .item:first-child { border-top:0; }
 dialog .wide + .wide { margin-top:10px; }
+.ing-top { display:flex; justify-content:space-between; gap:12px; }
+.ing-top > div { min-width:0; }
+.ing-top .small { display:block; }
+.kcal-of { flex:none; text-align:right; font-family:var(--num); font-variant-numeric:tabular-nums; }
+.kcal-of small { display:block; color:var(--soft); font-size:.8rem; }
+.sums { display:flex; justify-content:space-between; }
+.sums span { font-family:var(--num); }
+.under { margin:-2px 0 8px; }

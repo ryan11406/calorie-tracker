@@ -81,3 +81,12 @@ test('headings mark a marinade, and one that is cooked in counts in full', () =>
   assert.equal(r.marinadeUsed, 'all');
   assert.equal(readRecipe(pool, { lines: ['1 egg'], steps: 'Fry it.' }).marinadeUsed, 'none');
 });
+
+test('a real tuna recipe: raw fish, weights in nested brackets, and a line holding three foods', () => {
+  const r = readRecipe(pool, { title: 'Ahi', makes: '2', lines: ['2 ahi tuna (yellowfin tuna) steaks ((about 4 oz. each, 1" thick - see notes for thinner or thicker))', '2 tablespoons soy sauce ((preferably low sodium, see notes))', '1 tablespoon toasted sesame oil (see notes)', '1 tablespoon honey', '1/2 teaspoon kosher salt', 'green onions, toasted sesame seeds, and lime wedges (for serving (optional))', 'Salt and pepper to taste'],
+    steps: 'Mix the soy sauce, sesame oil, honey and salt. Pour over the tuna and marinate 10 minutes. Sear 2 minutes a side.' });
+  assert.deepEqual([r.items[0].food.name, Math.round(r.items[0].grams)], ['Ahi tuna, raw weight', 227]);
+  assert.deepEqual(r.items.slice(5).map((i) => i.food.name), ['Onions, green, raw', 'Sesame seeds', 'Lime, raw', 'Salt', 'Black pepper']);
+  assert.deepEqual(r.items.filter((i) => i.marinade).map((i) => i.food.name).slice(0, 4), ['Soy sauce', 'Sesame oil', 'Honey', 'Salt']);
+  assert.equal(r.meat, 227);
+});

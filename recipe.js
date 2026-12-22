@@ -52,7 +52,7 @@ const KNOWN = [
   [/^(?:kosher |sea |table |fine |coarse |flaky )*salt\b/, 'Salt'], [/\b(vegetable|neutral|cooking|frying) oil\b|^oil$/, 'Vegetable oil'], [/\bolive oil\b/, 'Olive oil'], [/\bsesame oil\b/, 'Sesame oil'],
   [/\b(soy sauce|tamari|shoyu)\b/, 'Soy sauce'], [/\bbrown sugar\b/, 'Sugar, brown'], [/\b(powdered|confectioners?'?s?|icing) sugar\b/, "Sugar, white, confectioner's, powdered"], [/^(?:white |granulated |caster |cane )*sugar$/, 'Sugar'],
   [/\b(balsamic) vinegar\b/, 'Balsamic vinegar'], [/\b(apple )?cider vinegar\b/, 'Cider vinegar'], [/\bred wine vinegar\b/, 'Red wine vinegar'], [/\bvinegar\b/, 'Vinegar'],
-  [/\blime juice\b|juice of .*\blimes?\b/, 'Lime juice, 100%, freshly squeezed'], [/\blemon juice\b|juice of .*\blemons?\b/, 'Lemon juice, 100%, freshly squeezed'], [/\borange juice\b/, 'Orange juice, 100%,  freshly squeezed'],
+  [/\blime juice\b|juice of .*\blimes?\b/, 'Lime juice, 100%, freshly squeezed'], [/\blemon juice\b|juice of .*\blemons?\b/, 'Lemon juice, 100%, freshly squeezed'], [/\blimes?( wedges?| slices?)?$/, 'Lime, raw'], [/\blemons?( wedges?| slices?)?$/, 'Lemon, raw'], [/\borange juice\b/, 'Orange juice, 100%,  freshly squeezed'],
   [/\bbread flour\b/, 'Bread flour'], [/\bwhole wheat flour\b/, 'Whole wheat flour'], [/\brice flour\b/, 'Rice flour'], [/^(?:all[- ]purpose |plain |white )*flour$/, 'All-purpose flour'], [/\bcorn ?starch\b/, 'Cornstarch'],
   [/\b(chicken) (broth|stock)\b/, 'Chicken broth'], [/\b(beef) (broth|stock)\b/, 'Beef broth'], [/\b(vegetable|veggie) (broth|stock)\b/, 'Vegetable broth'],
   [/\b(heavy|whipping|double)( whipping)? cream\b/, 'Cream, heavy'], [/\bhalf[- ](and|&)[- ]half\b/, 'Cream, half and half'], [/^(?:unsalted |salted )*butter$/, 'Butter'], [/\begg whites?\b/, 'Egg white, raw'], [/\begg yolks?\b/, 'Egg, yolk only, raw'], [/^eggs?$/, 'Egg, whole, raw'],
@@ -65,7 +65,7 @@ const KNOWN = [
   [/\bchicken thighs?\b/, 'Chicken thigh'], [/\bchicken (breasts?|cutlets?|tenders?|tenderloins?)\b/, 'Chicken breast'], [/\bchicken (drumsticks?|legs?)\b/, 'Chicken drumstick'], [/\bchicken wings?\b/, 'Chicken wing with skin, raw weight'], [/\bwhole chicken\b/, 'Whole chicken with skin, raw weight'],
   [/\bturkey breasts?\b/, 'Turkey breast, skinless, raw weight'], [/\bflank steaks?\b/, 'Flank steak, raw weight'], [/\bsirloin\b/, 'Sirloin steak, raw weight'], [/\b(strip steaks?|new york strip)\b/, 'New York strip steak, raw weight'], [/\bbrisket\b/, 'Brisket, raw weight'], [/\bchuck roast\b/, 'Chuck roast, raw weight'], [/\bstew(ing)? (meat|beef)\b|\bbeef stew meat\b/, 'Beef stew meat, raw weight'], [/\bshort ribs?\b/, 'Beef short ribs, boneless, raw weight'],
   [/\bpork (shoulder|butt)\b/, 'Pork shoulder, raw weight'], [/\bpork tenderloins?\b/, 'Pork tenderloin, raw weight'], [/\bpork chops?\b/, 'Pork chop, boneless, raw weight'], [/\bpork belly\b/, 'Pork belly, raw weight'], [/\bspare ?ribs?\b/, 'Pork spareribs, raw weight'], [/\bitalian sausages?\b/, 'Italian sausage, raw weight'], [/\bbacon\b/, 'Bacon, raw weight'],
-  [/\b(shrimp|prawns?)\b/, 'Shrimp, raw weight'], [/\bsalmon\b/, 'Salmon, Atlantic, farmed, raw weight'], [/\bcod\b/, 'Cod, raw weight'], [/\btilapia\b/, 'Tilapia, raw weight'], [/\bhalibut\b/, 'Halibut, raw weight'],
+  [/\b(ahi|yellowfin)\b|\btuna steaks?\b/, 'Ahi tuna, raw weight'], [/\b(scallops)\b/, 'Scallops, raw weight'], [/\b(shrimp|prawns?)\b/, 'Shrimp, raw weight'], [/\bsalmon\b/, 'Salmon, Atlantic, farmed, raw weight'], [/\bcod\b/, 'Cod, raw weight'], [/\btilapia\b/, 'Tilapia, raw weight'], [/\bhalibut\b/, 'Halibut, raw weight'],
 ];
 const SKINNED = new Set(['Chicken thigh', 'Chicken breast', 'Chicken drumstick']);
 const MEATS = /raw weight$|^Tofu/;
@@ -141,8 +141,15 @@ export function splitText(text) {
 export function readRecipe(pool, { title, lines, steps = '', makes }) {
   let section = '';
   const items = [];
-  for (const raw of lines) {
-    const line = tidy(raw);
+  // "Green onions, sesame seeds, and lime wedges" with no amounts is three foods; so is "salt and pepper".
+  const apart = (line) => {
+    const plain = line.replace(/\([^()]*(?:\([^()]*\))?[^()]*\)/g, ' ').replace(/,?\s*(to taste|for (serving|garnish).*|optional)\s*$/i, '').trim();
+    if (readAmount(plain).n !== null || /:$/.test(plain) || !/ and |&/.test(plain) || plain.length > 90) return [line];
+    const parts = plain.split(/\s*(?:,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)/).map((x) => x.trim()).filter(Boolean);
+    return parts.length > 1 && parts.every((x) => x.split(' ').length <= 4 && findFood(pool, x)) ? parts : [line];
+  };
+  for (const raw of lines.flatMap((l) => apart(tidy(l)))) {
+    const line = raw;
     if (/:$/.test(line) && !/\d/.test(line)) { section = line.toLowerCase(); continue; }
     if (!line || /^(?:[\d\s\/.-]+)?(?:cups?|tbsp|tablespoons?|tsp|teaspoons?|ml|quarts?)?\s*(?:cold |warm |hot |boiling |ice )*(?:water|ice)\b(?!\s*chestnut)/i.test(line)) continue;
     const amount = readAmount(line);
