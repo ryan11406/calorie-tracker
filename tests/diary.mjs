@@ -268,6 +268,31 @@ test('ingredients match a real food or nothing', () => {
   assert.match(name('Chicken thigh, baked or broiled, skin not eaten'), /^Chicken thigh.*skin not eaten/);
   assert.equal(name('Cheese, Cheddar'), 'Cheese, Cheddar');
   assert.equal(name('Coconut milk, used in cooking'), 'Coconut milk, used in cooking');
-  for (const missing of ['Flour, all-purpose', 'Flour', 'Salt', 'Tofu', 'Cumin']) assert.equal(name(missing), undefined, missing);
+  for (const [ask, want] of [['Flour, all-purpose', 'All-purpose flour'], ['Flour', 'All-purpose flour'], ['Salt, kosher', 'Salt'], ['Cumin, ground', 'Cumin'], ['Tofu, firm', 'Tofu, firm'], ['Chicken breast, raw', 'Chicken breast, skinless, raw weight'], ['Pasta, cooked', 'Pasta, cooked']]) assert.equal(name(ask), want, ask);
+  assert.doesNotMatch(name('Chicken thigh, skin not eaten'), /raw weight/);
+  assert.equal(name('Dragon scales'), undefined);
   assert.equal(name('Fish, salmon, wild sockeye', 'Fish, salmon, baked or broiled'), 'Fish, salmon, baked or broiled');
+});
+
+test('a pinch with no figure does not hide a nutrient, a real ingredient does', () => {
+  const g = [{ label: 'g', factor: 0.01 }];
+  const make = (grams) => d.recipeFood('r', 'R', [{ food: food({ kcal: 100, sugar: 10 }, g, 'a'), unit: 0, qty: 500 }, { food: food({ kcal: 300 }, g, 'b'), unit: 0, qty: grams }], 1).nutrients;
+  assert.equal(make(5).sugar, 50);
+  assert.equal(make(100).sugar, undefined);
+});
+
+test('bundled ingredients keep USDA’s own figures', () => {
+  const at = (n) => generic.find((f) => f.name === n).nutrients;
+  assert.equal(at('Salt').sodium, 38800);
+  assert.equal(at('Chicken breast, skinless, raw weight').kcal, 120);
+  assert.equal(at('Rolled oats, dry').kcal, 379);
+  assert.equal(new Set(generic.map((f) => f.id)).size, generic.length);
+});
+
+test('raw weights come second unless asked for', () => {
+  const top = (q) => d.search(generic, q).map((f) => [d.relevance(q, { name: f.name }), f.name]).sort((a, b) => b[0] - a[0])[0][1];
+  for (const q of ['chicken breast', 'chicken thigh', 'salmon', 'cod', 'pork chop', 'bacon', 'pasta', 'quinoa']) assert.doesNotMatch(top(q), /raw weight|dry$/, q);
+  assert.equal(top('chicken breast raw'), 'Chicken breast, skinless, raw weight');
+  assert.equal(top('dry pasta'), 'Pasta, dry');
+  assert.equal(top('salt'), 'Salt');
 });

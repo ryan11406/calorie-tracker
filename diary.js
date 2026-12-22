@@ -216,14 +216,17 @@ export function marinadeKept({ total, meat, mode, leftover }) {
   return meat > 0 ? Math.min(1, (meat * UPTAKE) / total) : 0.2;
 }
 
-// A recipe lists a nutrient only when every ingredient does. keep is the share of an ingredient that is eaten.
+// A recipe lists a nutrient only when its ingredients do. keep is the share of an ingredient that is eaten.
 export function recipeFood(id, name, items, portions, cookedGrams) {
   const parts = items.map((i) => (itemGrams(i) ?? NaN) * (i.keep ?? 1));
+  const all = parts.reduce((a, b) => a + (b || 0), 0);
   const total = cookedGrams > 0 ? cookedGrams : parts.every((g) => g >= 0) ? parts.reduce((a, b) => a + b, 0) : 0;
   const nutrients = {};
   for (const k of KEYS) {
     const values = items.map((i) => { const v = entryNutrients(i)[k]; return v === undefined ? v : v * (i.keep ?? 1); });
-    if (values.length && values.every((v) => v !== undefined)) nutrients[k] = values.reduce((a, b) => a + b, 0) / portions;
+    // A pinch of something with no figure doesn't hide the rest.
+    const blank = items.reduce((t, i, n) => t + (values[n] === undefined ? parts[n] || Infinity : 0), 0);
+    if (values.length && (blank === 0 || blank <= all * 0.02)) nutrients[k] = values.reduce((a, b) => a + (b ?? 0), 0) / portions;
   }
   return withGrams({ id, name, source: 'My recipe', nutrients, servings: [{ label: 'serving', factor: 1 }] }, total / portions);
 }
@@ -234,6 +237,8 @@ const plainName = (name) => name.replace(/ \(general\)$/, '').replace(/,? (unspe
 const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w).replace(/(?<=..)ie$|(?<=...)i$/, 'y').replace(/(?<=o)e$/, '').replace(/(?<=ch|sh|x)e$/, '');
 // "Steak sauce" is a sauce and "Beef, steak" is a steak: each part of a name is about its last word.
 const isAbout = (name, word) => plainName(name).toLowerCase().split(',').some((part) => stem(part.split(/ (?:with|and|or|in|on|for|from|made)\b/)[0].trim().split(/[^a-z0-9%]+/).filter(Boolean).at(-1) || '').startsWith(word));
+// Foods named by raw weight or as dry come second unless that's what was typed: most food is logged as eaten.
+const uncookedOnly = (parts, words) => (parts.includes('weight') || parts.at(-1) === 'dry') && !words.some((w) => ['raw', 'dry', 'uncooked'].includes(w));
 const ODD = /^(skin|feet|foot|neck|back|tail|liver|heart|gizzard|meatless|bacon)$/;
 export function search(foods, query, limit = 30) {
   const split = (text) => text.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
@@ -255,6 +260,7 @@ export function search(foods, query, limit = 30) {
     if (/\(general\)$|, raw$/.test(food.name)) score -= 3;
     if (parts.join(' ') === words.join(' ')) score -= 10;
     if (!isAbout(food.name, words.at(-1))) score += 5;
+    if (uncookedOnly(parts, words)) score += 5;
     // Odd cuts and imitations shouldn't lead a plain search like "chicken".
     if (parts.length === 2 && words.length === 1 && ODD.test(parts[1])) score += 8;
     hits.push([score + parts.length, food]);
@@ -263,8 +269,8 @@ export function search(foods, query, limit = 30) {
 }
 
 // Matches a recipe ingredient to a food, or to nothing: a wrong match is worse than asking.
-const FILLER = new Set(['raw', 'cooked', 'fresh', 'freshly', 'dried', 'dry', 'plain', 'whole', 'large', 'small', 'medium', 'ground', 'general', 'and', 'or', 'of', 'the', 'with', 'in', 'from']);
-const GROUPS = new Set(['fish', 'beef', 'pork', 'cheese', 'sugar', 'cream', 'yogurt', 'egg', 'pasta', 'noodle', 'bean', 'nut', 'seed', 'lamb', 'shellfish', 'potato', 'pepper'].map((w) => stem(w)));
+const FILLER = new Set(['raw', 'cooked', 'fresh', 'freshly', 'dried', 'dry', 'plain', 'whole', 'large', 'small', 'medium', 'ground', 'general', 'and', 'or', 'of', 'the', 'with', 'in', 'from', 'spice', 'kosher', 'sea', 'table']);
+const GROUPS = new Set(['fish', 'beef', 'pork', 'cheese', 'sugar', 'cream', 'yogurt', 'egg', 'pasta', 'noodle', 'bean', 'nut', 'seed', 'lamb', 'shellfish', 'potato', 'pepper', 'all', 'purpose'].map((w) => stem(w)));
 export function matchIngredient(foods, names) {
   const split = (text) => text.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
   for (const name of names) {
@@ -279,6 +285,8 @@ export function matchIngredient(foods, names) {
       if (!key.every((w) => parts.includes(w))) continue;
       // What the food mainly is must be what was asked for: "flour" is not "Tortilla, flour".
       if (!split(plainName(food.name).split(',')[0]).every((w) => words.includes(w) || FILLER.has(w) || GROUPS.has(w))) continue;
+      // Uncooked weights are only for recipes that ask for them.
+      if (uncookedOnly(parts, words)) continue;
       const score = relevance(name, { name: food.name }) + (words.join(' ') === parts.join(' ') ? 1 : 0) - (words.includes('cooked') === parts.includes('raw') ? 0.3 : 0);
       if (!best || score > best.score) best = { food, score };
     }
@@ -318,7 +326,7 @@ export function relevance(query, { name, brand = '', boost = 0 }) {
   }
   const extra = own.filter((x) => !words.some((w) => x.startsWith(w))).length;
   const cover = words.length ? matched / words.length : 0;
-  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) + (cover > 0.99 && split(name.split(/,| \(/)[0]).join(' ') === words.join(' ') ? 0.25 : 0) - (own.some((x, i) => ODD.test(x) && !words.includes(x) && !/^(not|eaten)$/.test(own[i + 1])) ? 0.4 : 0) - (maker.length && !makerHit ? 0.4 : 0) - (words.length && !fit(maker, words.at(-1)) && !isAbout(name, words.at(-1)) ? 0.35 : 0) + boost;
+  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) + (cover > 0.99 && split(name.split(/,| \(/)[0]).join(' ') === words.join(' ') ? 0.25 : 0) - (own.some((x, i) => ODD.test(x) && !words.includes(x) && !/^(not|eaten)$/.test(own[i + 1])) ? 0.4 : 0) - (maker.length && !makerHit ? 0.4 : 0) - (words.length && !fit(maker, words.at(-1)) && !isAbout(name, words.at(-1)) ? 0.35 : 0) - (uncookedOnly(split(name), words) ? 0.7 : 0) + boost;
 }
 export const covers = (query, food) => relevance(query, { ...food, boost: 0 }) > 1.55;
 
