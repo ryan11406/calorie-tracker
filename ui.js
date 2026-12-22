@@ -295,20 +295,6 @@ function sources(key, entries, when = 'this day') {
     when === 'this day' && d.DAILY_VALUES[key] && !targetsFor(date)?.[key] ? el('p', { className: 'small', textContent: `The bar fills at ${whole(d.DAILY_VALUES[key])}${of}, the FDA Daily Value.` }) : null);
 }
 
-function drawWeek() {
-  const logged = new Set(state.entries.map((e) => e.date));
-  const [y, m, dd] = date.split('-').map(Number);
-  const first = shift(date, -new Date(y, m - 1, dd).getDay());
-  $('week').replaceChildren(...[0, 1, 2, 3, 4, 5, 6].map((i) => {
-    const day = shift(first, i);
-    const at = new Date(`${day}T12:00:00`);
-    const b = button('', () => { date = day; drawDay(); }, `day${logged.has(day) ? ' logged' : ''}`, `${at.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}${logged.has(day) ? ', logged' : ''}`);
-    b.append(el('span', at.toLocaleDateString(undefined, { weekday: 'narrow' })), el('strong', String(at.getDate())));
-    if (day === date) b.setAttribute('aria-current', 'date');
-    return b;
-  }));
-}
-
 function drawDay() {
   const list = dayEntries();
   const { sum, partial } = d.totals(list);
@@ -316,7 +302,6 @@ function drawDay() {
   const today = localDate();
   $('date').value = date;
   $('day-name').textContent = date === today ? 'Today' : date === shift(today, -1) ? 'Yesterday' : new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  drawWeek();
   drawSummary(sum, partial, t);
   drawBurn();
   $('credit').replaceChildren(...(list.some((e) => d.isRemote(e.food)) ? [credit()] : []));
@@ -1237,7 +1222,11 @@ export async function start(callHelper) {
   api = callHelper;
   await loadDetails();
   await load();
-  for (const view of ['today', 'metrics', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow(); showTab(view); };
+  for (const view of ['today', 'metrics', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow();
+    // Tapping Today while already there goes back to today's date.
+    if (view === 'today' && !$('view-today').hidden && date !== localDate()) { date = localDate(); drawDay(); }
+    showTab(view);
+  };
   $('metrics-more').onclick = () => showTab('more');
   $('date').onchange = (e) => { if (e.target.value) { date = e.target.value; drawDay(); } };
   $('prev').onclick = () => { date = shift(date, -1); drawDay(); };

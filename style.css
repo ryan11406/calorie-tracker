@@ -42,13 +42,6 @@ video { width:100%; border-radius:14px; margin-bottom:10px; aspect-ratio:4/3; ob
 .days h1 { margin:0; }
 .days input { position:absolute; inset:0; min-height:0; height:100%; margin:0; opacity:0; }
 .days label:focus-within { outline:3px solid var(--accent); outline-offset:4px; border-radius:6px; }
-#week { display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; margin:10px 0; }
-.day { display:grid; justify-items:center; gap:1px; min-height:56px; padding:6px 0; background:transparent; border-color:transparent; color:var(--soft); font-weight:400; }
-.day span { font-size:.75rem; }
-.day strong { font:600 1rem/1.3 var(--num); }
-.day::after { content:""; width:6px; height:6px; border-radius:50%; }
-.day.logged::after { background:var(--accent); }
-.day[aria-current] { background:var(--card); color:var(--ink); }
 
 .plate { position:relative; display:block; width:100%; }
 .plate svg { display:block; width:100%; transform:rotate(-90deg); }
@@ -58,7 +51,14 @@ video { width:100%; border-radius:14px; margin-bottom:10px; aspect-ratio:4/3; ob
 .arc.protein { stroke:var(--protein); } .arc.carbs { stroke:var(--carbs); } .arc.fat { stroke:var(--fat); } .arc.other { stroke:var(--other); }
 .arc.rest { stroke:#636368; } .arc.move { stroke:#a1a1a8; } .arc.work { stroke:var(--ink); } .arc.over { stroke:var(--bad); }
 .plate strong { position:absolute; inset:0; display:grid; place-content:center; color:var(--ink); font:700 1.4rem/1 var(--num); font-variant-numeric:tabular-nums; }
-#summary { padding:16px 0 4px; }
+/* The gear sits at the right without pushing the day off center. */
+.dated { display:grid; grid-template-columns:minmax(44px, 1fr) 44px minmax(0, 9rem) 44px minmax(44px, 1fr); gap:0; margin-bottom:8px; }
+.dated #prev { grid-column:2; }
+.dated #nav-more { justify-self:end; }
+.dated label { text-align:center; }
+.dated h1 { font-size:1.35rem; line-height:44px; white-space:nowrap; }
+.dated #prev, .dated #next { background:transparent; font-size:1.7rem; }
+#summary { margin-top:0; padding:16px 0 4px; }
 #summary > .wide { width:calc(100% - 32px); margin:0 16px 12px; }
 #pages { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; overscroll-behavior-x:contain; }
 #pages::-webkit-scrollbar { display:none; }
@@ -194,10 +194,10 @@ dialog .pair + .pair { border-top:1px solid var(--line); }
 dialog .pair > span .small { display:block; }
 dialog .pair > .quiet, dialog .pair > button:not(.item) { flex:none; padding-left:12px; padding-right:12px; }
 dialog .pair > .round { padding:0 !important; }
-@media (max-width:360px) { .days h1 { font-size:1.35rem; } }
 .sizes { display:grid; grid-template-columns:auto repeat(4, 1fr); gap:8px; align-items:center; margin:12px 0 16px; }
 .sizes span { padding-right:4px; color:var(--soft); }
 .sizes button { min-width:0; margin:0; padding-left:0; padding-right:0; }
 .sizes + .one { margin:-8px 0 16px; }
 dialog .pair > label { align-self:flex-start; }
 #water { white-space:pre-line; }
+@media (max-width:360px) { .dated h1 { font-size:1.1rem; } }
