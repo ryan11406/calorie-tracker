@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fromGeneric } from '../diary.js';
-import { findFood, gramsFor, readAmount, readRecipe, splitText } from '../recipe.js';
+import { findFood, gramsFor, readAmount, readRecipe, soundsLikeMeal, splitMeal, splitText } from '../recipe.js';
 
 const pool = JSON.parse(readFileSync(new URL('../data/generic.json', import.meta.url))).map(fromGeneric);
 const read = (line) => { const a = readAmount(line); const f = findFood(pool, a.rest); return f ? [f.name, Math.round(gramsFor(f, a).grams * 10) / 10] : null; };
@@ -89,4 +89,16 @@ test('a real tuna recipe: raw fish, weights in nested brackets, and a line holdi
   assert.deepEqual(r.items.slice(5).map((i) => i.food.name), ['Onions, green, raw', 'Sesame seeds', 'Lime, raw', 'Salt', 'Black pepper']);
   assert.deepEqual(r.items.filter((i) => i.marinade).map((i) => i.food.name).slice(0, 4), ['Soy sauce', 'Sesame oil', 'Honey', 'Salt']);
   assert.equal(r.meat, 227);
+});
+
+test('a meal in plain words splits into foods with amounts', () => {
+  const names = (t) => splitMeal(t).map((p) => [p.name, p.amount.n, p.amount.unit ?? null]);
+  assert.deepEqual(names('I had two eggs, toast with butter, and a latte for breakfast'), [['eggs', 2, null], ['bread white toasted', null, null], ['butter', null, null], ['latte', 1, null]]);
+  assert.deepEqual(names('6 oz grilled chicken breast, 1.5 cups white rice & half an avocado.'), [['grilled chicken breast', 6, 'oz'], ['white rice', 1.5, 'cup'], ['avocado', 0.5, null]]);
+  assert.deepEqual(names('turkey and cheese sandwich'), [['turkey and cheese sandwich', null, null]]);
+  assert.equal(splitMeal('a bowl of oatmeal')[0].vague, true);
+  assert.equal(splitMeal('1 cup of oatmeal')[0].vague, false);
+  assert.deepEqual([splitMeal(''), splitMeal(' , and ')], [[], []]);
+  for (const t of ['two eggs and toast', '150 g salmon', 'chicken, rice']) assert.ok(soundsLikeMeal(t), t);
+  for (const t of ['mac and cheese', 'greek yogurt', '350', 'chipotle chicken bowl', '2% milk', 'milk 2%']) assert.ok(!soundsLikeMeal(t), t);
 });

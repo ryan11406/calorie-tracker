@@ -461,3 +461,73 @@ export function toCsv(entries) {
   });
   return [head, ...rows].map((r) => r.map(cell).join(',')).join('\n') + '\n';
 }
+
+// ---- What fits: foods and meals you know, plus simple ones, that fit what's left of the day ----
+// [exact USDA name, how many of its first serving]
+export const SIMPLE = [
+  ['Yogurt, Greek, nonfat milk, plain', 1], ['Cheese, cottage, low fat', 1], ['Egg, whole, boiled or poached', 2], ['Turkey, prepackaged or deli, luncheon meat', 4],
+  ['Chicken breast, baked or broiled, skin not eaten, from pre-cooked', 1], ['Shrimp, steamed or boiled', 1], ['Fish, tilapia, baked or broiled', 1], ['Fish, salmon, baked or broiled', 1],
+  ['Edamame, cooked', 1], ['Tofu, firm', 1], ['Nutritional drink or shake, high protein, ready-to-drink (general)', 1], ['Cheese, Mozzarella, part skim', 1], ['Milk, low fat (1%)', 1],
+  ['Soup, lentil', 1], ['Apple, raw', 1], ['Banana, raw', 1], ['Orange, raw', 1], ['Strawberries, raw', 1], ['Blueberries, raw', 1], ['Hummus, plain', 1], ['Almonds (general)', 1],
+  ['Sweet potato, baked, no added fat', 1],
+];
+export const leftover = (target, ...lists) => {
+  const { sum } = totals(lists.flat());
+  return { kcal: target.kcal - (sum.kcal || 0), protein: Math.max(0, (target.protein || 0) - (sum.protein || 0)) };
+};
+export function fitting({ entries = [], foods = [], meals = [], simple = [], meal, today, left }) {
+  const out = [];
+  const seen = new Set();
+  // Close to your target there's nothing useful to suggest.
+  if (!(left.kcal >= 50)) return out;
+  const add = (row, items, known) => {
+    const { sum, partial } = totals(items.map((i) => ({ ...i, meal: '' })));
+    // A splash of milk or a spoon of mustard isn't an answer to "what can I eat".
+    if (partial.has('kcal') || !(sum.kcal >= 40) || sum.kcal > left.kcal) return;
+    const protein = sum.protein || 0;
+    const lean = left.protein > 5 ? Math.min(1, (protein / sum.kcal) / (left.protein / left.kcal)) + Math.min(1, protein / Math.min(left.protein, 35)) : 0;
+    out.push({ ...row, items, kcal: sum.kcal, protein, score: known + lean * 0.5 });
+  };
+  const past = usual(entries, meal, today, 200);
+  past.forEach((e, i) => { seen.add(e.food.id); add({ entry: e }, [e], 0.9 * (1 - i / past.length)); });
+  for (const m of meals) add({ meal: m }, m.items, 0.7);
+  const one = (food, count = 1) => ({ food, unit: 0, qty: food.servings[0].label === 'g' ? 100 : count });
+  for (const f of foods) if (!f.waiting && !seen.has(f.id) && (f.favorite || f.source.startsWith('My '))) { seen.add(f.id); add({ food: f }, [one(f)], f.favorite ? 0.6 : 0.4); }
+  for (const [food, count] of simple) if (!seen.has(food.id)) add({ food }, [one(food, count)], 0);
+  return out.sort((a, b) => b.score - a.score || a.kcal - b.kcal);
+}
+
+// ---- Learning from corrections: what you change a guess to is where the next one starts ----
+const words = (text) => String(text || '').toLowerCase().split(/[^a-z0-9%]+/).filter((w) => w && !['cooked', 'a', 'of', 'the', 'and', 'with'].includes(w)).map(stem).sort().join(' ');
+const sameGuess = (l, kind, name) => l.kind === kind && l.name === words(name);
+export const lessonFor = (lessons, kind, name) => lessons.find((l) => sameGuess(l, kind, name));
+// How much to scale a guessed weight. One correction moves it halfway, three move it three quarters.
+export function portionFactor(lessons, kind, name, foodId) {
+  const own = lessonFor(lessons, kind, name);
+  const logs = own?.logs.length ? own.logs : lessons.filter((l) => l.kind === kind && l.foodId === foodId).flatMap((l) => l.logs);
+  const by = Math.exp(logs.reduce((a, b) => a + b, 0) / (logs.length + 1));
+  return Math.abs(by - 1) < 0.04 ? 1 : Math.min(3, Math.max(1 / 3, by));
+}
+// item is a logged guess: what was asked for, the weight first guessed, the weight shown, and what you ended up with.
+export function learn(lessons, item) {
+  const { estimate: kind, asked: name, grams, shown, exact, swapped, byWeight, food } = item;
+  if (!kind || !words(name)) return lessons;
+  const old = lessonFor(lessons, kind, name) || { kind, name: words(name), logs: [] };
+  const final = itemGrams(item);
+  const touched = Math.abs(final - shown) > 0.5;
+  // Leaving a guess alone only counts once you've corrected that food before.
+  const counts = byWeight && !exact && grams > 0 && final > 0 && (touched || old.logs.length > 0);
+  if (!counts && !swapped) return lessons;
+  const logs = counts ? [...old.logs, Math.round(Math.max(-1.4, Math.min(1.4, Math.log(final / grams))) * 1000) / 1000].slice(-6) : old.logs;
+  // FatSecret foods are kept by ID alone, like everywhere else.
+  const pick = swapped ? { id: food.id, ...(isRemote(food) ? { typed: food.typed || name } : {}) } : old.pick;
+  return [{ ...old, logs, foodId: food.id, ...(pick ? { pick } : {}) }, ...lessons.filter((l) => l !== old)].slice(0, 300);
+}
+
+// A label's calories should be close to what its protein, carbs and fat add up to.
+export function labelDoubt({ kcal, protein, carbs, fat, fiber = 0 }) {
+  if ([kcal, protein, carbs, fat].some((v) => v === undefined)) return false;
+  const low = protein * 4 + Math.max(0, carbs - fiber) * 4 + fat * 9;
+  const high = protein * 4 + carbs * 4 + fat * 9;
+  return kcal < low * 0.8 - 15 || kcal > high * 1.2 + 15;
+}

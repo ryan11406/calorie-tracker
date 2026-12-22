@@ -302,3 +302,57 @@ test('uncooked foods take the uncooked weight', () => {
   assert.equal(pick('Ahi tuna, raw weight', 'Fish, tuna, cooked').name, 'Ahi tuna, raw weight');
   assert.ok(d.isUncooked(pick('Ahi tuna, raw weight')) && d.isUncooked(pick('Pasta, dry')) && !d.isUncooked(pick('Fish, tuna, cooked')) && !d.isUncooked(pick('Olive oil')) && !d.isUncooked(pick('Chicken thigh, baked or broiled, skin not eaten')));
 });
+
+test('what fits: nothing over budget, protein first when it is short, familiar foods ahead of strangers', () => {
+  const f = (id, kcal, protein, more = {}) => ({ id, name: id, source: 'My food', nutrients: { kcal, protein }, servings: [{ label: 'serving', factor: 1 }], ...more });
+  const eat = (food, at, meal = 'Dinner') => ({ id: food.id + at, at, date: '2026-12-20', meal, qty: 1, unit: 0, food });
+  const chicken = f('chicken', 250, 45), cake = f('cake', 250, 3), feast = f('feast', 900, 60), mustard = f('mustard', 10, 1), waiting = { ...f('fs-1', 0, 0), nutrients: {}, waiting: true };
+  const entries = [eat(cake, 5), eat(chicken, 4), eat(feast, 3), eat(mustard, 2), eat(waiting, 1)];
+  const go = (left, extra = {}) => d.fitting({ entries, meal: 'Dinner', today: '2026-12-21', left, ...extra });
+  assert.deepEqual(go({ kcal: 600, protein: 50 }).map((r) => r.items[0].food.id), ['chicken', 'cake']);
+  assert.equal(go({ kcal: 600, protein: 0 })[0].items[0].food.id, 'cake', 'with no protein needed, the most usual food leads');
+  assert.deepEqual(go({ kcal: 40, protein: 50 }), []);
+  const simple = [[f('usda-1', 100, 5), 2], [chicken, 1]];
+  const rows = go({ kcal: 600, protein: 50 }, { simple, meals: [{ id: 'm', name: 'Pair', items: [eat(chicken, 1), eat(cake, 1)] }, { id: 'n', name: 'Unknown', items: [eat(waiting, 1)] }] });
+  assert.deepEqual(rows.map((r) => r.meal?.name || r.items[0].food.id).sort(), ['Pair', 'cake', 'chicken', 'usda-1']);
+  assert.equal(rows.find((r) => r.items[0].food.id === 'usda-1').kcal, 200);
+  assert.deepEqual(d.leftover({ kcal: 2000, protein: 100 }, [eat(feast, 1)], [eat(chicken, 1)]), { kcal: 850, protein: 0 });
+});
+
+test('every simple suggestion is a real USDA food with a sensible portion', () => {
+  for (const [name, count] of d.SIMPLE) {
+    const food = generic.find((x) => x.name === name);
+    assert.ok(food, name);
+    const kcal = food.nutrients.kcal * food.servings[0].factor * count;
+    assert.ok(kcal >= 40 && kcal <= 450, `${name} ${kcal}`);
+  }
+});
+
+test('corrections stick: the next guess moves toward yours, and a swapped food is remembered', () => {
+  const rice = d.fromGeneric(['r', 'Rice, white, cooked', [130, 3, 28, 0.3], []]);
+  const item = (qty, more = {}) => ({ estimate: 'photo', asked: 'White rice', grams: 150, shown: 150, byWeight: true, food: rice, unit: d.gramUnit(rice), qty, ...more });
+  assert.deepEqual(d.learn([], item(150)), [], 'an unchanged guess teaches nothing');
+  let l = d.learn([], item(220));
+  const first = 150 * d.portionFactor(l, 'photo', 'cooked white rice', 'x');
+  assert.ok(first > 170 && first < 190, first);
+  for (let i = 0; i < 4; i++) l = d.learn(l, item(220));
+  const later = 150 * d.portionFactor(l, 'photo', 'white rice', 'x');
+  assert.ok(later > 200 && later < 221, later);
+  assert.equal(l.length, 1);
+  assert.ok(d.portionFactor(l, 'photo', 'steamed jasmine rice', rice.id) > 1.2, 'the same food under another name');
+  assert.equal(d.portionFactor(l, 'said', 'white rice', rice.id), 1, 'photos and descriptions are separate');
+  assert.deepEqual(d.learn([], item(220, { exact: true })), [], 'a stated weight is not a guess');
+  assert.ok(150 * d.portionFactor(d.learn([], item(9000)), 'photo', 'white rice') <= 450);
+  const swapped = d.learn([], { ...item(150), swapped: true, food: { id: 'fs-9', name: 'SECRET NAME', servings: rice.servings, nutrients: { kcal: 1 } } });
+  assert.deepEqual(d.lessonFor(swapped, 'photo', 'white rice').pick, { id: 'fs-9', typed: 'White rice' });
+  assert.ok(!JSON.stringify(swapped).includes('SECRET'));
+  assert.deepEqual(d.learn([], { food: rice, unit: 0, qty: 1 }), [], 'foods you picked yourself teach nothing');
+});
+
+test('a misread label is noticed, and an ordinary one is not', () => {
+  assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 8, fiber: 4 }), false);
+  assert.equal(d.labelDoubt({ kcal: 90, protein: 2, carbs: 24, fat: 3, fiber: 15 }), false, 'high fiber');
+  assert.equal(d.labelDoubt({ kcal: 23, protein: 3, carbs: 37, fat: 8 }), true);
+  assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 80 }), true);
+  assert.equal(d.labelDoubt({ kcal: 230, protein: 3 }), false);
+});

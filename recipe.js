@@ -172,3 +172,27 @@ export function readRecipe(pool, { title, lines, steps = '', makes }) {
   const kept = /(boil|simmer|reduce|pour|add|reserve[d]?|brush|baste)\b[^.]{0,60}\bmarinade/i.test(sentences.slice(Math.max(0, at + 1)).join(' ')) && !/discard/i.test(steps);
   return { title: title || 'Imported recipe', servings: Number(/\d+/.exec(String(makes ?? ''))?.[0]) || 4, items, meat: soaking ? Math.round(meats.reduce((t, i) => t + i.grams, 0)) : 0, marinadeUsed: !soaking ? 'none' : kept ? 'all' : 'drained' };
 }
+
+// ---- "Two eggs, toast with butter and a latte" ----
+const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, dozen: 12, 'a couple of': 2, 'a couple': 2, 'half a dozen': 6, 'a few': 3 };
+const COUNT = new RegExp(`^(?:about |around |roughly )?(${Object.keys(COUNTS).sort((x, y) => y.length - x.length).join('|')})\\s+(?!half\\b)`, 'i');
+// Foods whose own name holds "and" or "with".
+const WHOLE = /\b(?:mac(?:aroni)? (?:and|&|n) cheese|peanut butter (?:and|&) jelly|pb ?(?:and|&) ?j|half (?:and|&) half|fish (?:and|&) chips|(?:biscuits|biscuit) (?:and|&) gravy|rice (?:and|&) beans|cookies (?:and|&) cream|\w+(?: \w+)? (?:and|&) \w+(?: \w+)?(?= (?:sandwich|burrito|bowl|wrap|omelette?|soup|salad|pizza|tacos?|quesadilla|sub|bagel|muffin|curry|casserole)\b))/gi;
+// Everyday words, in the words USDA's list uses.
+const EVERYDAY = [[/^(?:white )?toast$/, 'bread white toasted'], [/^(?:whole )?wheat toast$/, 'bread whole wheat toasted'], [/^black coffee$|^coffee$/, 'coffee brewed'], [/^(?:coke|pepsi|cola)$/, 'soft drink cola'], [/^diet (?:coke|pepsi|cola)$/, 'soft drink cola diet'], [/^mac(?:aroni)? (?:and|&|n) cheese$/, 'macaroni noodles with cheese'], [/^pb ?(?:and|&) ?j(?: sandwich)?$/, 'peanut butter and jelly sandwich'], [/^chips$/, 'potato chips']];
+export function splitMeal(text) {
+  const held = [];
+  const safe = String(text).replace(/[“”"]/g, '').replace(WHOLE, (x) => { held.push(x); return `~${held.length - 1}~`; });
+  return safe.split(/[,;\n]+|\s+(?:and|with|plus)\s+|\s*[&+]\s*|(?<!\d)\.\s+/i).map((part) => {
+    const said = part.replace(/~(\d+)~/g, (_, i) => held[i]).replace(/^\s*(?:and|with|plus|then|also)\s+/i, '')
+      .replace(/^\s*(?:(?:for (?:breakfast|lunch|dinner|a snack))[,:]?\s+)?(?:i|we)?\s*(?:just |also )?(?:had|ate|drank|have|having|got)\s+/i, '').replace(/\s+(?:for (?:breakfast|lunch|dinner)|this morning|today|tonight)\.?$/i, '').replace(/[.!\s]+$/, '').trim();
+    const counted = said.replace(/^half (?:of )?an?\s+/i, '1/2 ').replace(COUNT, (_, w) => `${COUNTS[w.toLowerCase()]} `).replace(/^some\s+/i, '');
+    // "A bowl of" says how many, but not how much.
+    const line = counted.replace(/^(\d+\s+)(?:big |large |small )?(?:bowl|plate|glass|mug|serving|order|side|piece|bag|bottle|can|box|pack|packet)s? of\s+/i, '$1');
+    const amount = readAmount(line);
+    const name = amount.rest.replace(/\([^)]*\)/g, ' ').replace(/^of\s+/i, '').replace(/\s+/g, ' ').trim();
+    return { said, name: EVERYDAY.find(([pattern]) => pattern.test(name.toLowerCase()))?.[1] || name, amount, vague: amount.n === null || line !== counted };
+  }).filter((x) => /[a-z]{2}/i.test(x.name)).slice(0, 12);
+}
+// Worth offering to read as a meal, rather than only searching for one food.
+export const soundsLikeMeal = (text) => { const parts = splitMeal(text); return parts.length > 1 || (parts[0]?.amount.n !== null && parts.length === 1 && text.trim().split(/\s+/).length > 2 && !/%/.test(text)); };

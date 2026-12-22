@@ -45,19 +45,27 @@
   <div id="tools">
     <button data-tool="barcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M15 6v12M17.5 6v12M20 6v12"/></svg>Barcode</button>
     <button data-tool="photo" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg>Photo</button>
+    <button data-tool="describe" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-9l-4 3.500V16H4zM8 9h8M8 12.200h5"/></svg>Describe</button>
     <button data-tool="restaurant" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M4.5 4v5a2.5 2.5 0 0 0 5 0V4M17 20V4c-2.5 1-3.5 4-3.5 8H17"/></svg>Restaurant</button>
     <button data-tool="new" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5l3 3L9 18z"/></svg>My own</button>
   </div>
   <section id="tool-restaurant" hidden></section>
   <section id="tool-new" hidden><h2>Add your own</h2><div class="row"><button id="quick-add">Quick add</button><button id="new-food" class="quiet">New food</button><button id="new-recipe" class="quiet">New recipe</button><button id="import-recipe" class="quiet">Import recipe</button></div><button id="resume-recipe" class="quiet wide" hidden></button></section>
+  <section id="tool-describe" hidden>
+    <label>What did you eat?<textarea id="describe-text" rows="3" placeholder="Two eggs, toast with butter, and a latte"></textarea></label>
+    <button id="describe-go">Put it on my plate</button>
+    <p id="out-describe" class="out small" aria-live="polite"></p>
+    <p class="small">To speak instead, tap the microphone on your keyboard. The text goes to Google’s free Gemini to pick out the foods.</p>
+  </section>
   <section id="tool-photo" hidden>
     <h2>Food photo <span id="dot-photo" class="dot"></span></h2>
     <p class="small">The photo goes to Google's free Gemini tier. People at Google may review it, so keep faces and papers out.</p>
     <label class="button">Take or choose a photo<input id="meal" type="file" accept="image/*" hidden></label>
     <div id="out-photo" class="out" aria-live="polite"></div>
+    <div id="lessons" class="pair"></div>
   </section>
   <section>
-    <div id="tabs" class="chips" role="group" aria-label="List"><button class="chip" data-tab="usual">Usual</button><button class="chip" data-tab="yesterday">Yesterday</button><button class="chip" data-tab="favorites">Favorites</button><button class="chip" data-tab="meals">Meals</button><button class="chip" data-tab="mine">My foods</button></div>
+    <div id="tabs" class="chips" role="group" aria-label="List"><button class="chip" data-tab="usual">Usual</button><button class="chip" data-tab="fits">What fits</button><button class="chip" data-tab="yesterday">Yesterday</button><button class="chip" data-tab="favorites">Favorites</button><button class="chip" data-tab="meals">Meals</button><button class="chip" data-tab="mine">My foods</button></div>
     <div id="results"></div>
   </section>
   </div>
@@ -94,11 +102,11 @@
   </section>
   <section>
     <h2>Privacy</h2>
-    <p class="small">Your diary stays on this phone. What leaves it: barcode numbers (to Open Food Facts), food photos (to Google Gemini), what you type in food search (to FatSecret), and encrypted backups (to your helper). Basic foods: USDA FoodData Central. Barcode data: <a href="https://world.openfoodfacts.org" rel="noreferrer">Open Food Facts</a> (ODbL).</p>
+    <p class="small">Your diary stays on this phone. What leaves it: barcode numbers (to Open Food Facts), food photos, label photos, meals you describe and recipes (to Google Gemini), what you type in food search (to FatSecret), and encrypted backups (to your helper). Basic foods: USDA FoodData Central. Barcode data: <a href="https://world.openfoodfacts.org" rel="noreferrer">Open Food Facts</a> (ODbL).</p>
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 29 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 30 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav>

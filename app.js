@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import { validBarcode, helperUrl } from './food.js';
-import { scanFile, scanLive } from './scanner.js';
+import { scanFile, scanLive, shrink } from './scanner.js';
 import * as ui from './ui.js';
 import { fromOpenFoodFacts } from './diary.js';
 
@@ -19,7 +19,7 @@ function show(name, content, state) {
 async function api(path, options = {}) {
   const [url, code] = await Promise.all([store.get('url'), store.get('code')]);
   if (!url || !code) throw new Error('Save your helper address and access code first.');
-  const slow = path === '/recipe' || path === '/photo';
+  const slow = ['/recipe', '/photo', '/label', '/describe'].includes(path);
   const lost = (e) => new Error(navigator.onLine === false ? 'You’re offline. Try again when you have a connection.'
     : e.name === 'TimeoutError' ? 'That took too long. Try again in a minute.'
       : slow ? 'The connection to your helper dropped partway. Keep the app open and try again.'
@@ -143,8 +143,12 @@ async function lookUp(code) {
     if (!scanView.open) return;
     const food = data.found ? fromOpenFoodFacts(code, data.product) : null;
     if (!food || food.nutrients.kcal === undefined) {
-      const make = Object.assign(el('button', 'Add it from the label'), { onclick: () => { scanView.close(); ui.newFood('off-' + code); } });
-      show('barcode', [el('p', food ? 'Found it, but Open Food Facts lists no calories.' : 'This one isn’t in Open Food Facts.'), make]);
+      const file = Object.assign(el('input'), { type: 'file', accept: 'image/*', hidden: true });
+      file.onchange = () => { if (file.files[0]) { scanView.close(); ui.newFood('off-' + code, file.files[0]); } };
+      const photo = Object.assign(el('label', 'Take a photo of the label'), { className: 'button' });
+      photo.append(file);
+      const type = Object.assign(el('button', 'Type it in'), { className: 'quiet', onclick: () => { scanView.close(); ui.newFood('off-' + code); } });
+      show('barcode', [el('p', food ? 'Found it, but Open Food Facts lists no calories.' : 'This one isn’t in Open Food Facts.'), photo, type]);
       return;
     }
     await store.put('foods', food);
@@ -163,18 +167,6 @@ $('scan-file').onchange = async (e) => {
   } catch { show('barcode', 'Could not load the barcode reader. It needs a connection the first time.', 'bad'); }
 };
 $('lookup').onclick = () => lookUp($('digits').value.replace(/\s/g, ''));
-
-// Redrawing through a canvas shrinks the photo and drops location and other metadata.
-async function shrink(file) {
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-}
 
 $('meal').onchange = (e) => {
   const file = e.target.files[0];

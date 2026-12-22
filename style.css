@@ -121,10 +121,10 @@ summary { min-height:44px; padding:12px 0 6px; color:var(--soft); font-size:.95r
 #results > * + * { border-top:1px solid var(--line); }
 
 #find { min-height:50px; margin:0 0 10px; background:var(--card); border-color:transparent; border-radius:16px; }
-#tools { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
-#tools button { display:grid; justify-items:center; gap:4px; padding:10px 2px; font-size:.8rem; background:var(--card); color:var(--ink); border-color:transparent; }
+#tools { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; }
+#tools button { display:grid; justify-items:center; gap:4px; padding:10px 0; font-size:.75rem; background:var(--card); color:var(--ink); border-color:transparent; }
 #tools svg { width:26px; height:26px; fill:none; stroke:var(--accent); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-#tools svg { stroke:var(--kcal); } #tools [data-tool=photo] svg { stroke:var(--link); } #tools [data-tool=restaurant] svg { stroke:var(--ok); } #tools [data-tool=new] svg { stroke:var(--star); }
+#tools svg { stroke:var(--kcal); } #tools [data-tool=photo] svg { stroke:var(--link); } #tools [data-tool=restaurant] svg { stroke:var(--ok); } #tools [data-tool=new] svg { stroke:var(--star); } #tools [data-tool=describe] svg { stroke:var(--protein); }
 #tools button[aria-expanded="true"] { border-color:var(--accent); }
 
 dialog { width:min(34rem, 100%); max-width:100%; max-height:88dvh; margin:auto auto 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px); background:var(--card); color:var(--ink); border:0; border-radius:24px 24px 0 0; }
@@ -235,3 +235,12 @@ dialog .wide + .wide { margin-top:10px; }
 .sums { display:flex; justify-content:space-between; }
 .sums span { font-family:var(--num); }
 .under { margin:-2px 0 8px; }
+@media (max-width:360px) { #tools { gap:4px; } #tools button { font-size:.65rem; } }
+#lessons:empty { display:none; }
+#lessons { margin-top:10px; }
+#tool-restaurant .fits { margin-top:10px; }
+.label-photo { max-height:36vh; margin:0 0 12px; overflow:auto; border-radius:12px; }
+.label-photo img { display:block; width:100%; }
+dialog .button.wide { margin-bottom:10px; background:var(--accent); color:var(--on); font-size:1rem; }
+#tool-restaurant .chip[aria-pressed="true"] { color:var(--on); }
+dialog .pair > span:first-child { padding:9px 0; }

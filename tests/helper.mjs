@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -282,4 +282,31 @@ test('the story and the comments are not sent, the title, servings, list and ste
   const page = await importing({ url: 'https://a.example.com/x' }, () => html(`<title>Best Beef Stew</title><p>${story}</p><p>Servings: 6</p><h2>Ingredients</h2>${recipe.split('\n').slice(1).map((l) => `<li>${l}</li>`).join('')}<h3>Leave a comment</h3><p>Amazing!</p>`));
   const sent = page.prompt.split('--- RECIPE ---')[1];
   assert.ok(sent.includes('2 lb beef') && sent.includes('Servings: 6') && sent.includes('leftovers') && !sent.includes('grandmother') && !sent.includes('Amazing'), sent.slice(0, 300));
+});
+
+const answering = (reply, run) => { const sent = []; return withFetch(async (u, init) => { sent.push({ url: String(u), body: JSON.parse(init.body) }); return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }); }, () => run(sent)); };
+
+test('a described meal goes to the model as data, cut to a sane length, and comes back as foods', async () => {
+  const env = makeEnv({ GEMINI_API_KEY: 'k' });
+  const reply = { foods: [{ said: 'two eggs', name: 'Egg, fried', count: 2, grams: 92, stated: false }] };
+  await answering(reply, async (sent) => {
+    const res = await call(env, '/describe', { method: 'POST', body: JSON.stringify({ text: 'two eggs ' + 'x'.repeat(9000) }) });
+    assert.deepEqual(await res.json(), reply);
+    assert.ok(sent[0].body.contents[0].parts[0].text.length < 5000);
+    assert.equal((await call(env, '/describe', { method: 'POST', body: '{"text":" "}' })).status, 400);
+    assert.equal(sent.length, 1);
+  });
+  assert.ok(![...env.map.values()].some((v) => JSON.stringify(v).includes('eggs')), 'nothing about the meal is stored');
+});
+
+test('a label is only accepted when its calories could be read', async () => {
+  const env = makeEnv({ GEMINI_API_KEY: 'k' });
+  const send = () => call(env, '/label', { method: 'POST', body: '{"image":"abc"}' });
+  await answering({ readable: true, serving: '1 bar', grams: 50, numbers: { kcal: 200, protein: 10 } }, async (sent) => {
+    assert.equal((await (await send()).json()).numbers.kcal, 200);
+    assert.equal(sent[0].body.contents[0].parts[0].inline_data.data, 'abc');
+  });
+  await answering({ readable: false }, async () => assert.equal((await send()).status, 422));
+  await answering({ readable: true, numbers: { protein: 10 } }, async () => assert.match((await (await send()).json()).error, /calories/));
+  assert.equal((await call(env, '/label', { method: 'POST', body: '{}' })).status, 400);
 });
