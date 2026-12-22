@@ -343,8 +343,8 @@ const toItem = (food, unit = 0, qty, extra = {}) => ({ key: crypto.randomUUID(),
 async function trayAdd(...items) {
   const full = [];
   for (const i of items) {
-    if (!d.isRemote(i.food) || !stale([i.food]).length) { full.push(i); continue; }
-    try { await fetchDetails([i.food]); } catch (e) { toast(e.message); continue; }
+    if (!d.isRemote(i.food)) { full.push(i); continue; }
+    if (stale([i.food]).length) { try { await fetchDetails([i.food]); } catch (e) { toast(e.message); continue; } }
     if (!details.has(i.food.id)) { toast('fatsecret has no details for that one.'); continue; }
     full.push(i.serving ? d.fillItem(i, details) : { ...i, food: d.fillFood(i.food, details) });
   }
@@ -575,7 +575,8 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
 // Opens the sheet straight away, so a tap always shows something, even with the keyboard up.
 async function ready(food) {
   document.activeElement?.blur();
-  if (!d.isRemote(food) || !stale([food]).length) return food;
+  // A search row holds only an id. Details already on the phone still have to be filled in.
+  if (!d.isRemote(food) || !stale([food]).length) return d.fillFood(food, details);
   const message = el('p', 'Getting the details…');
   const box = sheet(food.name, message);
   let why;
