@@ -99,7 +99,10 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const goal = mean(logged.length ? logged : table, (r) => r.target?.kcal ?? null);
   const balance = (r) => (r.logged && r.burned != null && r.day !== today && !r.partial.has('kcal') ? (r.sum.kcal || 0) - r.burned : null);
   const gap = mean(table, balance);
-  const steps = mean(past, (r) => r.steps);
+  // Without a profile there is no resting burn to add, so only the active part is shown.
+  const spent = (r) => (state.profile ? r.burned : r.active);
+  const burned = mean(past, spent);
+  const active = mean(past, (r) => r.active);
 
   // Weight
   const trend = d.weightTrend(state.weights);
@@ -140,6 +143,11 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
       ref: goal ? { name: 'Average target', value: goal } : null, empty: 'Nothing logged in this range yet.',
     }),
     card({
+      title: state.profile ? 'Calories burned' : 'Active calories burned', unit: 'cal', color: 'blue', big: burned === null ? '—' : `${whole(burned)} a day`,
+      small: state.profile && active !== null ? `${whole(active)} of it from activity` : 'from Google Health',
+      points: show(table, spent), empty: 'No activity synced for this range yet.',
+    }),
+    card({
       title: 'Eaten minus burned', unit: 'cal', color: (v) => (v > 0 ? 'orange' : 'blue'),
       big: gap === null ? '—' : `${whole(Math.abs(gap))} ${gap <= 0 ? 'under' : 'over'} a day`, small: gap === null ? '' : `about ${d.round(Math.abs(gap) / 500)} lb a week ${gap <= 0 ? 'lost' : 'gained'} if the tracker is right`,
       points: show(table, balance), empty: state.profile ? 'This needs a finished day with both food and Google Health activity.' : 'Finish About you in More to see this.',
@@ -148,7 +156,6 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
       title: 'Nutrients', top: [choose], unit, color: 'blue', big: average === null ? '—' : `${whole(average)} ${unit} a day`, small: title,
       points: show(table, amount).map((p) => ({ ...p, partial: unsure(p) })), ref: aim ? { name: nutrient === 'sodium' ? 'Limit' : 'Target', value: aim } : null, empty: `No ${title.toLowerCase()} recorded in this range.`,
     }),
-    card({ title: 'Steps', unit: 'steps', color: 'blue', big: steps === null ? '—' : `${whole(steps)} a day`, small: 'from Google Health', points: show(table, (r) => r.steps), empty: 'No steps synced for this range yet.' }),
     el('p', { className: 'small', textContent: `Averages leave out today, since it isn’t finished.${weekly ? ' At 90 days, each column is one week’s daily average.' : ''}` }));
   window.scrollTo(0, open);
 }

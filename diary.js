@@ -296,7 +296,7 @@ export function dayTable({ entries, burns, profile }, days, targetFor) {
   return days.map((day) => {
     const list = byDay.get(day);
     const burn = burnOn.get(day);
-    return { day, ...totals(list), logged: list.some((e) => e.meal !== 'Water'), steps: burn?.steps ?? null, burned: profile && burn && burn.active != null ? energy(profile, burn).total : null, target: targetFor(day) };
+    return { day, ...totals(list), logged: list.some((e) => e.meal !== 'Water'), active: burn?.active ?? null, burned: profile && burn && burn.active != null ? energy(profile, burn).total : null, target: targetFor(day) };
   });
 }
 
