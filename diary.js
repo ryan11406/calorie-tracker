@@ -192,8 +192,37 @@ export function search(foods, query, limit = 30) {
 // Baseline activity as a share of resting burn. Same levels Cronometer documents.
 // Common US chains offered in the Restaurant tab. Any other can be added on the phone.
 export const CHAINS = ['Arby\'s', 'Burger King', 'Chick-fil-A', 'Chipotle', 'Costco', 'Culver\'s', 'Domino\'s', 'Dunkin\'', 'Five Guys', 'In-N-Out', 'Jack in the Box', 'KFC', 'McDonald\'s', 'Mendocino Farms', 'Panda Express', 'Panera Bread', 'Pizza Hut', 'Poke Works', 'Popeyes', 'Shake Shack', 'Starbucks', 'Subway', 'Sweetgreen', 'Taco Bell', 'Wendy\'s', 'Whataburger'];
-const plain = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-export const sameChain = (brand, chain) => !!plain(chain) && plain(brand).includes(plain(chain));
+// Used to tell restaurants from grocery brands, which FatSecret mixes together.
+const RESTAURANTS = [...CHAINS, 'A&W', 'Applebee\'s', 'Auntie Anne\'s', 'Baja Fresh', 'Baskin-Robbins', 'Bob Evans', 'Bojangles', 'Bonefish Grill', 'Boston Market', 'Buffalo Wild Wings', 'BJ\'s Restaurant', 'California Pizza Kitchen', 'Captain D\'s', 'Caribou Coffee', 'Carl\'s Jr', 'Carrabba\'s', 'Cava', 'Checkers', 'Cheesecake Factory', 'Chevys', 'Chili\'s', 'Chuck E. Cheese', 'Church\'s', 'Cinnabon', 'Corner Bakery', 'Cracker Barrel', 'Dairy Queen', 'Del Taco', 'Denny\'s', 'Einstein Bros', 'El Pollo Loco', 'Firehouse Subs', 'Freddy\'s', 'Fuddruckers', 'Golden Corral', 'The Habit', 'Hardee\'s', 'IHOP', 'Jamba', 'Jason\'s Deli', 'Jersey Mike\'s', 'Jimmy John\'s', 'Krispy Kreme', 'Krystal', 'Little Caesars', 'Long John Silver\'s', 'LongHorn Steakhouse', 'Maggiano\'s', 'McAlister\'s', 'Moe\'s Southwest', 'Mod Pizza', 'Noodles & Company', 'Nando\'s', 'O\'Charley\'s', 'Olive Garden', 'On The Border', 'Outback Steakhouse', 'Papa John\'s', 'Papa Murphy\'s', 'Peet\'s Coffee', 'Perkins', 'P.F. Chang\'s', 'Pei Wei', 'Pollo Tropical', 'Portillo\'s', 'Potbelly', 'Qdoba', 'Quiznos', 'Raising Cane\'s', 'Red Lobster', 'Red Robin', 'Round Table Pizza', 'Rubio\'s', 'Ruby Tuesday', 'Sbarro', 'Schlotzsky\'s', 'Smashburger', 'Smoothie King', 'Sonic', 'Steak \'n Shake', 'TGI Friday', 'Taco Cabana', 'Texas Roadhouse', 'Tim Hortons', 'Tropical Smoothie', 'Veggie Grill', 'Waffle House', 'White Castle', 'Wienerschnitzel', 'Wingstop', 'Yard House', 'Zaxby\'s', 'Zoes Kitchen'];
+const plain = (text) => String(text || '').toLowerCase().replace(/^the /, '').replace(/[^a-z0-9]/g, '');
+export const sameChain = (brand, chain) => !!plain(chain) && plain(brand).startsWith(plain(chain));
+export const isRestaurant = (brand, extra = []) => [...RESTAURANTS, ...extra].some((c) => sameChain(brand, c));
+export function chainsLike(query, extra = []) {
+  const q = plain(query);
+  const seen = new Set();
+  return q.length < 2 ? [] : [...extra, ...RESTAURANTS].filter((c) => plain(c).includes(q) && !seen.has(plain(c)) && seen.add(plain(c))).sort((a, b) => plain(a).indexOf(q) - plain(b).indexOf(q)).slice(0, 4);
+}
+
+// How well a food fits what was typed, whatever list it came from. Higher is better.
+export function relevance(query, { name, brand = '', boost = 0 }) {
+  const split = (text) => text.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
+  const words = split(query);
+  const own = split(name).filter((w) => !['raw', 'general', 'and', 'with', 'or', 'the', 'of'].includes(w));
+  const maker = split(brand);
+  const fit = (list, w) => (list.includes(w) ? 1 : list.some((x) => x.startsWith(w)) ? 0.8 : 0);
+  let matched = 0;
+  let makerHit = false;
+  for (const w of words) {
+    const inName = fit(own, w);
+    const inMaker = fit(maker, w);
+    if (inMaker) makerHit = true;
+    matched += Math.max(inName, inMaker);
+  }
+  const extra = own.filter((x) => !words.some((w) => x.startsWith(w))).length;
+  const cover = words.length ? matched / words.length : 0;
+  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) - (maker.length && !makerHit ? 0.4 : 0) + boost;
+}
+export const covers = (query, food) => relevance(query, { ...food, boost: 0 }) > 1.9;
 
 export const ACTIVITY = [[0.2, 'Sedentary: desk job (+20%)'], [0.375, 'Lightly active: exercise 1–3 days (+37.5%)'], [0.5, 'Moderately active: on your feet, or 3–5 days (+50%)'], [0.9, 'Very active: physical job or hard training (+90%)'], [0, 'None: only what the tracker measures']];
 export const RATES = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -254,6 +283,58 @@ export function dayTargets(targets, profile, burn) {
   const kcal = Math.round(p && !p.error ? (p.change < 0 ? Math.max(p.floor, p.raw + above) : p.raw + above) : targets.kcal + above);
   const grow = kcal / targets.kcal;
   return { ...targets, kcal, ...Object.fromEntries(['protein', 'carbs', 'fat'].filter((k) => targets[k] !== undefined).map((k) => [k, targets[k] * grow])) };
+}
+
+// ---- Trends ----
+const step = (day, by) => { const [y, m, dd] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + by)).toISOString().slice(0, 10); };
+export const dayList = (last, count) => Array.from({ length: count }, (_, i) => step(last, i - count + 1));
+
+export function dayTable({ entries, burns, profile }, days, targetFor) {
+  const byDay = new Map(days.map((day) => [day, []]));
+  entries.forEach((e) => byDay.get(e.date)?.push(e));
+  const burnOn = new Map(burns.map((b) => [b.id, b]));
+  return days.map((day) => {
+    const list = byDay.get(day);
+    const burn = burnOn.get(day);
+    return { day, ...totals(list), logged: list.some((e) => e.meal !== 'Water'), steps: burn?.steps ?? null, burned: profile && burn && burn.active != null ? energy(profile, burn).total : null, target: targetFor(day) };
+  });
+}
+
+// Days as they are, or the average of the days that have a value in each week.
+export function bucket(rows, get, weekly) {
+  if (!weekly) return rows.map((r) => ({ day: r.day, value: get(r), rows: [r] }));
+  const out = [];
+  for (let end = rows.length; end > 0; end -= 7) {
+    const group = rows.slice(Math.max(0, end - 7), end);
+    const values = group.map(get).filter((v) => v != null);
+    out.unshift({ day: group[0].day, value: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null, rows: group });
+  }
+  return out;
+}
+
+// Smoothed weight: each day the trend closes a tenth of the gap to the scale, so daily swings fade.
+export function weightTrend(weights) {
+  let trend = null;
+  let last = null;
+  return [...weights].sort((a, b) => a.id.localeCompare(b.id)).map(({ id, lb }) => {
+    const gap = last ? Math.max(1, Math.round((Date.parse(id) - Date.parse(last)) / 86400000)) : 0;
+    trend = trend === null ? lb : trend + (lb - trend) * (1 - 0.9 ** gap);
+    last = id;
+    return { day: id, lb, trend };
+  });
+}
+
+// A clean axis. Columns always include zero; a weight line zooms to its own range.
+export function axis(values, zoom) {
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (!zoom) { min = Math.min(0, min); max = Math.max(0, max); }
+  const rough = (max - min || Math.abs(max) || 1) / 3;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const size = Math.max(zoom ? 1 : 0, [1, 2, 2.5, 5, 10].find((n) => n * power >= rough) * power);
+  const from = Math.floor(min / size) * size;
+  const to = Math.max(from + size, Math.ceil(max / size) * size);
+  return { min: from, max: to, ticks: Array.from({ length: Math.round((to - from) / size) + 1 }, (_, i) => round(from + i * size)) };
 }
 
 export function toCsv(entries) {

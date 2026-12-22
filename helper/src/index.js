@@ -112,9 +112,9 @@ async function fatsecret(env, fields) {
   return data;
 }
 
-async function restaurant(query, many, env) {
+async function restaurant(query, many, page, env) {
   if (!query || query.length > 80) throw new Problem(400, 'Type a restaurant and item.');
-  const data = await fatsecret(env, { method: 'foods.search', search_expression: query, max_results: many ? '50' : '20' });
+  const data = await fatsecret(env, { method: 'foods.search', search_expression: query, max_results: many ? '50' : '20', page_number: String(Math.min(9, Math.max(0, Math.floor(Number(page)) || 0))) });
   // FatSecret returns a lone result as an object rather than a list.
   return { foods: [data.foods?.food || []].flat() };
 }
@@ -283,7 +283,7 @@ const ROUTES = [
   })],
   ['GET', /^\/barcode\/(\w+)$/, 'barcode', (m) => barcode(m[1])],
   ['POST', /^\/photo$/, 'photo', (_m, req, env) => photo(req, env)],
-  ['GET', /^\/restaurant$/, 'restaurant', (_m, req, env) => { const q = new URL(req.url).searchParams; return restaurant(q.get('q'), q.has('many'), env); }],
+  ['GET', /^\/restaurant$/, 'restaurant', (_m, req, env) => { const q = new URL(req.url).searchParams; return restaurant(q.get('q'), q.has('many'), q.get('page'), env); }],
   ['GET', /^\/foods$/, 'foods', (_m, req, env) => foodDetails(new URL(req.url).searchParams.get('ids'), env)],
   ['POST', /^\/auth\/start$/, 'auth', (_m, req, env) => authStart(req, env)],
   ['GET', /^\/activity$/, 'activity', (_m, req, env) => { const q = new URL(req.url).searchParams; return activity(q.get('from') || '', q.get('days'), env); }],

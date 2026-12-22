@@ -1,2 +1,2 @@
-{ "name": "Plate", "short_name": "Plate", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#e9eeeb", "theme_color": "#1f5c4a",
+{ "name": "Plate", "short_name": "Plate", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#000000", "theme_color": "#000000",
   "icons": [ { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" }, { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" } ] }

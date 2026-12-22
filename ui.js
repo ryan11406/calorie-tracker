@@ -2,6 +2,7 @@
 import * as store from './store.js';
 import * as d from './diary.js';
 import { localDate } from './food.js';
+import * as metrics from './metrics.js';
 import { makeKey, seal, unseal } from './backup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -26,18 +27,18 @@ const num = (input) => (input.value.trim() === '' ? undefined : Number(input.val
 
 let api;
 let date = localDate();
-let state = { entries: [], foods: [], meals: [], burns: [], targets: null, profile: null };
+let state = { entries: [], foods: [], meals: [], burns: [], weights: [], targets: null, profile: null };
 let generic = null;
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 && h >= 17 ? 'Dinner' : 'Snacks'; };
 let meal = mealNow();
 
 async function load() {
-  const [entries, foods, meals, burns, targets, profile] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile')]);
+  const [entries, foods, meals, burns, weights, targets, profile] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile')]);
   // Profiles saved before goal weight existed have no goalLb and wait for the form.
   state = {
     entries: entries.map((e) => d.fillItem(e, details)), foods: foods.map((f) => d.fillFood(f, details)),
     meals: meals.map((m) => ({ ...m, items: m.items.map((i) => d.fillItem(i, details)) })),
-    burns, targets, profile: profile?.goalLb ? profile : null,
+    burns, weights, targets, profile: profile?.goalLb ? profile : null,
   };
 }
 
@@ -67,7 +68,7 @@ async function fill(everything) {
   const ids = stale(foods);
   if (!ids.length || (filling && !everything)) return;
   filling = true;
-  try { await fetchDetails(ids); await load(); drawDay(); drawFinder(); } finally { filling = false; }
+  try { await fetchDetails(ids); await load(); drawDay(); drawFinder(); drawMetrics(); } finally { filling = false; }
 }
 const quietFill = () => fill().catch(() => {});
 // Saving always goes through here, so FatSecret names and numbers never reach permanent storage.
@@ -77,6 +78,7 @@ async function changed() {
   await load();
   drawDay();
   drawFinder();
+  drawMetrics();
 }
 
 export function updateReady() {
@@ -185,6 +187,16 @@ function drawBurn() {
 }
 
 // Brings in the shown day, yesterday and today. Asks Google at most every 10 minutes unless tapped.
+async function fetchBurns(from, to) {
+  for (let day = from; day <= to; day = shift(day, 7)) {
+    const count = Math.min(7, Math.round((Date.parse(to) - Date.parse(day)) / 86400000) + 1);
+    const { days } = await api(`/activity?from=${day}&days=${count}`);
+    const got = days.filter((x) => x.active !== null || x.steps !== null || x.workouts.length);
+    const at = Date.now();
+    if (got.length) await store.put('burns', ...got.map(({ date: id, ...rest }) => ({ id, at, ...rest })));
+  }
+}
+
 let syncing = false;
 export async function sync(asked) {
   if (syncing || (!asked && Date.now() - ((await store.get('syncAt')) || 0) < 600000)) return;
@@ -193,11 +205,12 @@ export async function sync(asked) {
   const say = (text, bad) => { $('out-steps').textContent = text; $('out-steps').classList.toggle('bad', !!bad); $('dot-steps').className = `dot ${bad ? 'bad' : 'ok'}`; };
   try {
     const today = localDate();
-    const reads = [api(`/activity?from=${shift(today, -1)}&days=2`)];
-    if (asked && date < shift(today, -1)) reads.push(api(`/activity?from=${date}&days=1`));
-    const days = (await Promise.all(reads)).flatMap((r) => r.days).filter((x) => x.active !== null || x.steps !== null || x.workouts.length);
+    // Goes back to the last sync, so days you didn't open the app are filled in too (up to four weeks).
+    const last = await store.get('syncAt');
+    const back = last ? shift(localDate(new Date(last)), -1) : shift(today, -6);
+    await fetchBurns(back < shift(today, -27) ? shift(today, -27) : back, today);
+    if (asked && date < back) await fetchBurns(date, date);
     const at = Date.now();
-    if (days.length) await store.put('burns', ...days.map(({ date: id, ...rest }) => ({ id, at, ...rest })));
     await store.set('syncAt', at);
     await changed();
     const now = burnFor(today);
@@ -430,72 +443,166 @@ async function genericFoods() {
 const perServing = (food) => (food.nutrients.kcal === undefined || food.waiting ? '' : `${whole(food.nutrients.kcal * food.servings[0].factor * (food.servings[0].label === 'g' ? 100 : 1))} cal, ${food.servings[0].label === 'g' ? '100 g' : food.servings[0].label}`);
 function foodRow(food, detail, quick) {
   return el('div', { className: 'pair' },
-    el('button', { type: 'button', className: 'item', onclick: () => addFood(food) }, el('span', {}, food.name, el('span', { className: 'small', textContent: detail || [perServing(food), food.source].filter(Boolean).join(' · ') }))),
+    el('button', { type: 'button', className: 'item', onclick: () => addFood(food) }, el('span', {}, food.name, el('span', { className: 'small', textContent: detail || [perServing(food), food.source === 'USDA FoodData Central' ? 'USDA' : food.source].filter(Boolean).join(' · ') }))),
     quick ? button('+', quick, 'round', `Add ${food.name} again`) : null);
 }
 
 const credit = () => el('p', { className: 'small' }, el('a', { href: 'https://platform.fatsecret.com', rel: 'noreferrer', textContent: 'Powered by fatsecret Platform API' }));
 const asked = new Map();
-// Restaurant mode points the same search box at restaurants only, or at one chain.
+// Restaurant mode points the same search box at restaurants only, or at one restaurant's menu.
 let dining = false;
 let chain = null;
+const myChains = async () => (await store.get('chains')) || [];
+const say = (text) => el('p', { className: 'small', textContent: text });
 
-// Online foods, looked up once you pause typing.
-async function searchOnline(q, run, box, others) {
-  const say = (text) => box.replaceChildren(el('p', { className: 'small', textContent: text }));
-  const query = [chain, q].filter(Boolean).join(' ');
-  if (query.length < 3) { say(dining ? '' : others ? '' : 'Keep typing to search restaurants and brands.'); return; }
-  if (!((await store.get('url')) && (await store.get('code')))) { say('Connect your helper in More to search restaurants too.'); return; }
-  if (!asked.has(query)) {
-    await new Promise((ok) => { setTimeout(ok, q ? 500 : 0); });
-    if (run !== finderRun) return;
-    try { asked.set(query, (await api(`/restaurant?q=${encodeURIComponent(query)}${chain ? '&many' : ''}`)).foods); } catch (e) {
-      if (run === finderRun) say(`Restaurant search didn’t work. ${e.message}`);
-      return;
-    }
-  }
+async function online(query, { many = false, page = 0 } = {}) {
+  const key = `${query}|${many}|${page}`;
+  if (!asked.has(key)) asked.set(key, (await api(`/restaurant?q=${encodeURIComponent(query)}${many ? '&many' : ''}${page ? `&page=${page}` : ''}`)).foods);
+  return asked.get(key);
+}
+const connected = async () => !!((await store.get('url')) && (await store.get('code')));
+
+function remoteRow(f, typed) {
+  const kcal = /Calories: ([\d.]+)/.exec(f.food_description)?.[1];
+  const per = /^Per (.+?) - /.exec(f.food_description)?.[1];
+  const name = chain ? f.food_name : [f.brand_name, f.food_name].filter(Boolean).join(' · ');
+  return foodRow({ id: 'fs-' + f.food_id, name, typed, source: 'fatsecret' }, [kcal && `${whole(Number(kcal))} cal, ${per}`, 'fatsecret'].filter(Boolean).join(' · '));
+}
+// FatSecret lists popular foods first, so an early place counts a little.
+const scored = (q, list) => list.map((f, i) => ({ score: d.relevance(q, { name: f.food_name, brand: f.brand_name, boost: 0.3 * (1 - i / list.length) }), f }));
+const unique = (list) => [...new Map(list.map((f) => [f.food_id, f])).values()];
+
+// Rows moving under a finger get mis-tapped, so taps pause for a moment after the list changes.
+function settle(out) {
+  out.classList.add('settling');
+  setTimeout(() => out.classList.remove('settling'), 350);
+}
+
+// Everything in one list, best match first. Foods on the phone show at once; online ones join in.
+async function searchAll(q, run, out) {
+  const mine = d.search(state.foods, q);
+  const seen = new Set(mine.map((f) => f.id));
+  const past = d.search(d.recents(state.entries).map((e) => e.food), q).filter((f) => !seen.has(f.id));
+  past.forEach((f) => seen.add(f.id));
+  const usda = d.search(await genericFoods(), q);
   if (run !== finderRun) return;
-  const all = asked.get(query);
-  const found = chain ? all.filter((f) => d.sameChain(f.brand_name, chain)) : dining ? all.filter((f) => f.food_type === 'Brand') : all;
-  if (!found.length) {
-    say(chain ? `fatsecret has nothing for ${chain}${q ? ` matching “${q}”` : ''}. Try other words, a photo, or My own.` : others ? 'No restaurant or brand matches.' : 'No matches. Scan its barcode, or tap My own.');
+  const local = [...[...mine, ...past].map((f) => ({ score: d.relevance(q, { name: f.name, boost: 0.6 }), row: () => foodRow(f) })),
+    ...usda.map((f) => ({ score: d.relevance(q, { name: f.name, boost: 0.2 }), row: () => foodRow(f) }))];
+  const show = (list, ...after) => out.replaceChildren(...list.sort((x, y) => y.score - x.score).slice(0, 40).map((x) => x.row()), ...after);
+  const missing = generic ? [] : [say('The basic food list couldn’t load.')];
+  if (q.length < 3 || !(await connected())) {
+    if (run === finderRun) show(local, ...missing, say(q.length < 3 ? '' : 'Connect your helper in More to search restaurants and brands too.'));
     return;
   }
-  box.replaceChildren(el('h2', chain || (dining ? 'Restaurants and brands' : 'Restaurants, brands and more')), ...found.map((f) => {
-    const kcal = /Calories: ([\d.]+)/.exec(f.food_description)?.[1];
-    const per = /^Per (.+?) - /.exec(f.food_description)?.[1];
-    const name = chain ? f.food_name : [f.brand_name, f.food_name].filter(Boolean).join(' · ');
-    return foodRow({ id: 'fs-' + f.food_id, name, typed: query, source: 'fatsecret' }, kcal ? `${whole(Number(kcal))} cal, ${per}` : 'fatsecret');
-  }), credit());
+  show(local, ...missing, say('Searching more…'));
+  if (!asked.has(`${q}|false|0`)) await pause(450);
+  if (run !== finderRun) return;
+  let found;
+  try { found = await online(q); } catch (e) {
+    if (run === finderRun) show(local, ...missing, say(`Couldn’t search restaurants and brands. ${e.message}`));
+    return;
+  }
+  if (run !== finderRun) return;
+  const all = [...local, ...scored(q, found.filter((f) => !seen.has('fs-' + f.food_id))).map(({ score, f }) => ({ score, row: () => remoteRow(f, q) }))];
+  show(all, ...missing, ...(all.length ? [] : [say('No matches. Scan its barcode, or tap My own.')]), ...(found.length ? [credit()] : []));
+  settle(out);
+}
+const pause = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+
+// A dish at any restaurant: your own places first, plus a wider search with grocery brands removed.
+async function searchRestaurants(q, run, out) {
+  const own = await myChains();
+  const menus = d.chainsLike(q, own);
+  const open = (name, text) => el('button', { type: 'button', className: 'item', onclick: () => pickChain(name) }, el('span', {}, text, el('span', { className: 'small', textContent: 'Open the menu' })), el('span', '›'));
+  const top = menus.map((c) => open(c, c));
+  const other = open(q, `Look for a restaurant called “${q}”`);
+  out.replaceChildren(...top, say('Searching restaurants…'));
+  await pause(450);
+  if (run !== finderRun) return;
+  const near = own.length ? own.slice(0, 4) : ['McDonald\'s', 'Chipotle', 'Subway', 'Taco Bell'];
+  const searches = await Promise.allSettled([online(q, { many: true }), ...(menus.length ? [] : near.map((c) => online(`${c} ${q}`)))]);
+  if (run !== finderRun) return;
+  const good = searches.filter((r) => r.status === 'fulfilled').flatMap((r) => r.value);
+  if (!good.length && searches.every((r) => r.status === 'rejected')) { out.replaceChildren(...top, say(searches[0].reason.message)); return; }
+  const found = unique(good).filter((f) => d.isRestaurant(f.brand_name, own));
+  const close = found.filter((f) => d.covers(q, { name: f.food_name, brand: f.brand_name }));
+  const list = scored(q, close).sort((x, y) => y.score - x.score);
+  out.replaceChildren(...top, ...list.slice(0, 60).map(({ f }) => remoteRow(f, q)), ...(list.length ? [] : [say('No restaurant dishes match that.')]), ...(menus.length ? [] : [other]), ...(list.length ? [credit()] : []));
+  settle(out);
+}
+
+// One restaurant's menu. It keeps loading as you scroll, and typing narrows it.
+let watcher;
+async function showMenu(q, run, out) {
+  const place = chain;
+  const items = [];
+  const list = el('div');
+  const foot = el('div', {}, say('Loading the menu…'));
+  out.replaceChildren(list, foot);
+  const take = (foods) => {
+    const have = new Set(items.map((f) => f.food_id));
+    const fresh = foods.filter((f) => d.sameChain(f.brand_name, place) && !have.has(f.food_id));
+    items.push(...fresh);
+    return fresh;
+  };
+  const none = () => say(`fatsecret has nothing for ${place}${q ? ` matching “${q}”` : ''}. Try other words, a photo, or My own.`);
+  if (q) {
+    await pause(asked.has(`${place} ${q}|true|0`) ? 0 : 450);
+    if (run !== finderRun) return;
+    take(await online(`${place} ${q}`, { many: true }));
+    // Anything already loaded from the menu can match too.
+    for (let p = 0; asked.has(`${place}|true|${p}`); p++) take(asked.get(`${place}|true|${p}`));
+    if (run !== finderRun) return;
+    const hits = scored(q, items.filter((f) => d.covers(q, { name: f.food_name }))).sort((x, y) => y.score - x.score);
+    list.replaceChildren(...hits.map(({ f }) => remoteRow(f, `${place} ${q}`)));
+    foot.replaceChildren(...(hits.length ? [credit()] : [none()]));
+    return;
+  }
+  let page = 0;
+  let busy = false;
+  const more = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const foods = await online(place, { many: true, page });
+      if (run !== finderRun) return;
+      const fresh = take(foods);
+      list.append(...fresh.map((f) => remoteRow(f, place)));
+      page += 1;
+      const done = foods.length < 50 || !fresh.length || page > 9;
+      foot.replaceChildren(...(done ? [items.length ? say(`${items.length} items`) : none(), credit()] : [say('Loading more…')]));
+      if (done) { watcher?.disconnect(); return; }
+    } catch (e) {
+      if (run === finderRun) foot.replaceChildren(say(e.message), button('Try again', () => { foot.replaceChildren(say('Loading…')); more(); }));
+      return;
+    } finally { busy = false; }
+    // Watching again reports straight away if the end is still on screen.
+    watcher.unobserve(foot);
+    watcher.observe(foot);
+  };
+  watcher = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) more(); }, { rootMargin: '600px' });
+  watcher.observe(foot);
 }
 
 async function drawChains() {
   const box = $('tool-restaurant');
-  $('find').placeholder = chain ? `Search ${chain}` : dining ? 'Search restaurants' : 'Search foods and restaurants';
+  $('find').placeholder = chain ? `Search ${chain}` : dining ? 'Restaurant or dish' : 'Search foods and restaurants';
   if (chain) {
-    box.replaceChildren(el('div', { className: 'pair' }, el('h2', chain), button('Change', () => pickChain(null))));
+    box.replaceChildren(el('div', { className: 'pair' }, el('h2', chain), button('All restaurants', () => pickChain(null))));
     return;
   }
-  const mine = (await store.get('chains')) || [];
-  const names = [...mine, ...d.CHAINS.filter((c) => !mine.some((m) => m.toLowerCase() === c.toLowerCase()))];
-  box.replaceChildren(el('div', { className: 'chips' }, names.map((c) => button(c, () => pickChain(c), 'chip')), button('Other…', otherChain, 'chip')));
+  const own = await myChains();
+  const names = [...own, ...d.CHAINS.filter((c) => !own.some((m) => m.toLowerCase() === c.toLowerCase()))];
+  box.replaceChildren(el('div', { className: 'chips' }, names.map((c) => button(c, () => pickChain(c), 'chip'))));
 }
 async function pickChain(name) {
   chain = name;
   $('find').value = '';
+  $('find').blur();
   // The ones you use move to the front.
-  if (name) await store.set('chains', [name, ...((await store.get('chains')) || []).filter((c) => c !== name)].slice(0, 30));
+  if (name) await store.set('chains', [name, ...(await myChains()).filter((c) => c !== name)].slice(0, 30));
   await drawChains();
   drawFinder();
-}
-function otherChain() {
-  const name = el('input');
-  sheet('Another restaurant', field('Name', name), button('Show its menu', () => {
-    const typed = name.value.trim().slice(0, 40);
-    if (typed.length < 2) return;
-    $('sheet').close();
-    pickChain(typed);
-  }, ''));
 }
 
 let finderRun = 0;
@@ -507,26 +614,17 @@ async function drawFinder() {
   for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   const repeat = d.recents(state.entries);
   $('tabs').hidden = dining || !!q;
+  watcher?.disconnect();
   if (dining) {
-    const box = el('div', {}, el('p', { className: 'small', textContent: chain || q ? 'Searching…' : 'Pick a restaurant, or type a dish in the search box.' }));
-    out.replaceChildren(box);
-    if (chain || q) await searchOnline(q, run, box, 0);
+    $('tool-restaurant').hidden = !chain && !!q;
+    $('results').parentElement.hidden = !chain && !q;
+    if (!chain && !q) { out.replaceChildren(); return; }
+    if (!(await connected())) { out.replaceChildren(say('Connect your helper in More to search restaurants.')); return; }
+    try { await (chain ? showMenu(q, run, out) : searchRestaurants(q, run, out)); } catch (e) { if (run === finderRun) out.replaceChildren(say(e.message)); }
     return;
   }
-  if (q) {
-    const mine = d.search(state.foods, q);
-    const seen = new Set(mine.map((f) => f.id));
-    const past = d.search(repeat.map((e) => e.food), q).filter((f) => !seen.has(f.id));
-    const usda = d.search(await genericFoods(), q);
-    if (run !== finderRun) return;
-    const rows = [...mine, ...past].map((f) => foodRow(f));
-    const basics = el('div', {}, usda.slice(0, 4).map((f) => foodRow(f)));
-    if (usda.length > 4) basics.append(button('More basic foods', () => basics.replaceChildren(...usda.map((f) => foodRow(f))), 'quiet wide'));
-    const brands = el('div', {}, el('p', { className: 'small', textContent: 'Searching restaurants and brands…' }));
-    out.replaceChildren(...rows, basics, ...(generic ? [] : [el('p', { className: 'small', textContent: 'The basic food list couldn’t load.' })]), brands);
-    await searchOnline(q, run, brands, rows.length + usda.length);
-    return;
-  }
+  $('results').parentElement.hidden = false;
+  if (q) { await searchAll(q, run, out); return; }
   let rows;
   if (tab === 'recent') {
     rows = repeat.map((e) => foodRow(e.food, `${d.amountText(e)} · ${kcalText(d.entryNutrients(e))}`, () => log(e.food, e.unit, e.qty, meal, e.serving)));
@@ -609,6 +707,66 @@ async function newRecipe() {
       await put('foods', food);
       await changed();
       addFood(food);
+    }, ''));
+}
+
+// ---- Metrics ----
+function drawMetrics() {
+  if ($('view-metrics').hidden) return;
+  metrics.draw($('metrics'), { state, el, button, today: localDate(), targetFor: targetsFor, logWeight, updateTargets, status: history });
+}
+
+// Older activity is fetched once, the first time a range needs it.
+let digging = false;
+async function history(range = metrics.currentRange()) {
+  fill(true).catch(() => {});
+  const today = localDate();
+  const from = shift(today, -range + 1);
+  const known = (await store.get('historyFrom')) || shift(today, -1);
+  if (digging || from >= known || !(await connected())) return;
+  digging = true;
+  $('metrics-note').textContent = 'Getting older activity from Google Health…';
+  try {
+    await fetchBurns(from, shift(known, -1));
+    await store.set('historyFrom', from);
+    $('metrics-note').textContent = '';
+    await changed();
+  } catch (e) { $('metrics-note').textContent = `Couldn’t get older activity. ${e.message}`; } finally { digging = false; }
+}
+
+function logWeight() {
+  const today = localDate();
+  const on = el('input', { type: 'date', value: today, max: today });
+  const lb = number(state.weights.find((w) => w.id === today)?.lb);
+  const error = el('p', { className: 'small' });
+  const recent = [...state.weights].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 5);
+  sheet('Log weight', field('Weight, lb', lb), field('Day', on), error, button('Save', async () => {
+    const value = num(lb);
+    if (!(value >= 66 && value <= 700) || !on.value || on.value > today) { error.textContent = 'Enter a weight in pounds, for today or earlier.'; return; }
+    await store.put('weights', { id: on.value, lb: value });
+    $('sheet').close();
+    await changed();
+  }, ''), ...(recent.length ? [el('h2', 'Recent')] : []), ...recent.map((w) => el('div', { className: 'pair' }, el('span', `${w.id}: ${w.lb} lb`), button('Delete', async () => {
+    await store.remove('weights', w.id);
+    await changed();
+    logWeight();
+  }, 'quiet', `Delete ${w.id}`))));
+}
+
+// Targets only change when you say so.
+function updateTargets(weightLb) {
+  const profile = { ...state.profile, weightLb };
+  const r = d.plan(profile);
+  if (r.error) { toast(r.error); return; }
+  const auto = state.targets?.auto;
+  sheet('Update targets', row('Weight', `${d.round(state.profile.weightLb)} → ${weightLb} lb`), row('Resting (BMR)', `${whole(d.restingBurn(state.profile))} → ${whole(r.bmr)}`),
+    auto ? row('Daily target', `${whole(state.targets.kcal)} → ${whole(r.targets.kcal)}`) : el('p', { className: 'small', textContent: 'You set your own calorie number, so that stays the same.' }),
+    button('Use these', async () => {
+      await store.set('profile', profile);
+      if (auto) await store.set('targets', { ...state.targets, ...r.targets, water: state.targets.water ?? r.targets.water, sodium: state.targets.sodium ?? r.targets.sodium });
+      $('sheet').close();
+      await changed();
+      await drawProfile();
     }, ''));
 }
 
@@ -771,19 +929,20 @@ function openTool(name) {
 }
 
 export function showTab(name) {
-  for (const view of ['today', 'add', 'more']) {
+  for (const view of ['today', 'metrics', 'add', 'more']) {
     $('view-' + view).hidden = view !== name;
     $('nav-' + view).setAttribute('aria-current', view === name ? 'page' : 'false');
   }
   if (name === 'add') { openTool(null); drawFinder(); }
   scrollTo(0, 0);
+  if (name === 'metrics') { drawMetrics(); history(); }
 }
 
 export async function start(callHelper) {
   api = callHelper;
   await loadDetails();
   await load();
-  for (const view of ['today', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow(); showTab(view); };
+  for (const view of ['today', 'metrics', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow(); showTab(view); };
   $('date').onchange = (e) => { if (e.target.value) { date = e.target.value; drawDay(); } };
   $('prev').onclick = () => { date = shift(date, -1); drawDay(); };
   $('next').onclick = () => { date = shift(date, 1); drawDay(); };

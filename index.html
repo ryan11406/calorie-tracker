@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; connect-src 'self' https://cdn.jsdelivr.net https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#e9eeeb" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e1614" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Plate">
 <link rel="manifest" href="manifest.webmanifest">
@@ -30,6 +31,12 @@
     </section>
     <div id="credit"></div>
     <button id="copy-day" class="quiet wide">Copy a whole day here</button>
+  </div>
+
+  <div id="view-metrics" hidden>
+  <h1>Metrics</h1>
+  <p id="metrics-note" class="small" aria-live="polite"></p>
+  <div id="metrics"></div>
   </div>
 
   <div id="view-add" hidden>
@@ -100,10 +107,15 @@
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 9 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 10 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
-<nav><button id="nav-today" aria-current="page">Today</button><button id="nav-add" aria-label="Add food">+</button><button id="nav-more">More</button></nav>
+<nav>
+  <button id="nav-today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/></svg>Today</button>
+  <button id="nav-metrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/></svg>Metrics</button>
+  <button id="nav-more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>More</button>
+  <button id="nav-add" aria-label="Add food">+</button>
+</nav>
 <dialog id="sheet"></dialog>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>

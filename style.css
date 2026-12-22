@@ -1,8 +1,7 @@
-/* Enamel plate: pale ground, bottle-green rim, food colours for the macros. */
-:root { color-scheme: light dark; --bg:#e9eeeb; --card:#fbfdfb; --ink:#12241f; --soft:#546660; --line:#d2dcd6; --accent:#1f5c4a; --on:#fff; --ok:#2e7d4f; --bad:#b3261e;
-  --protein:#c8452f; --carbs:#c98a12; --fat:#3f72ad; --other:#7d8f88; --num: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
-@media (prefers-color-scheme: dark) { :root { --bg:#0e1614; --card:#172320; --ink:#eaf2ee; --soft:#9db0a8; --line:#2a3a35; --accent:#8fd3b6; --on:#0b1f18; --ok:#72c795; --bad:#ff8a80;
-  --protein:#f0806a; --carbs:#e9b949; --fat:#7fb0e6; --other:#7d918a; } }
+/* Standard dark: black ground, gray cards, white controls. Color is kept for data.
+   Orange, blue and teal pass color-blind and contrast checks on the card color. */
+:root { color-scheme:dark; --bg:#000; --card:#1c1c1e; --raise:#2c2c2e; --ink:#f5f5f7; --soft:#a1a1a8; --line:#38383a; --accent:#f5f5f7; --on:#000; --link:#6aabf1; --ok:#30d158; --bad:#ff6961;
+  --protein:#e76624; --carbs:#338ced; --fat:#00a888; --other:#77777d; --num:ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust:100%; }
 main { max-width:34rem; margin:0 auto; padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 104px); }
@@ -15,18 +14,18 @@ section, .note { background:var(--card); border-radius:20px; padding:16px; margi
 .meal h2 { display:block; margin:0; }
 .meal h2 .small { display:block; }
 label { display:block; font-size:.85rem; color:var(--soft); margin-bottom:10px; }
-input, select { display:block; width:100%; min-height:44px; margin-top:4px; padding:10px 12px; font:inherit; font-size:17px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:12px; }
+input, select { display:block; width:100%; min-height:44px; margin-top:4px; padding:10px 12px; font:inherit; font-size:17px; color:var(--ink); background:var(--raise); border:1px solid var(--line); border-radius:12px; }
 button, .button { display:inline-block; min-height:44px; padding:10px 16px; font:600 1rem/1.4 -apple-system, system-ui, sans-serif; border:1px solid var(--accent); border-radius:14px; background:var(--accent); color:var(--on); text-align:center; margin:0; touch-action:manipulation; }
-.quiet { background:transparent; color:var(--accent); border-color:var(--line); }
+.quiet { background:var(--raise); color:var(--ink); border-color:transparent; }
 .danger { background:transparent; color:var(--bad); border-color:var(--bad); }
 button:disabled { opacity:.5; }
 .round { flex:none; width:44px; padding:0; border-radius:50%; font-size:1.35rem; line-height:1; }
 .wide { width:100%; }
 .row, .chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
 .stack { display:grid; gap:8px; }
-.chip { flex:1 1 auto; padding:8px 10px; font-size:.9rem; background:transparent; color:var(--soft); border-color:var(--line); }
+.chip { flex:1 1 auto; padding:8px 10px; font-size:.9rem; background:var(--raise); color:var(--ink); border-color:transparent; }
 .chip[aria-pressed="true"] { background:var(--accent); color:var(--on); border-color:var(--accent); }
-a { color:var(--accent); }
+a { color:var(--link); }
 :is(a, button, input, select, summary):focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 .out:not(:empty) { margin:12px 0 0; overflow-wrap:anywhere; }
 .out ul { padding-left:18px; margin:6px 0; }
@@ -68,7 +67,7 @@ progress { display:block; width:100%; height:6px; margin-top:4px; border:0; bord
 progress::-webkit-progress-bar { background:var(--line); }
 progress::-webkit-progress-value { background:currentColor; border-radius:3px; }
 progress.protein { color:var(--protein); } progress.carbs { color:var(--carbs); } progress.fat { color:var(--fat); }
-summary { min-height:44px; padding:12px 0 6px; color:var(--accent); font-size:.95rem; }
+summary { min-height:44px; padding:12px 0 6px; color:var(--soft); font-size:.95rem; }
 
 .item { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; background:transparent; color:var(--ink); border:0; border-top:1px solid var(--line); border-radius:0; text-align:left; font-weight:400; padding:9px 0; }
 .item > :last-child:not(:first-child) { flex:none; font-family:var(--num); font-variant-numeric:tabular-nums; }
@@ -87,22 +86,25 @@ summary { min-height:44px; padding:12px 0 6px; color:var(--accent); font-size:.9
 #tools { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
 #tools button { display:grid; justify-items:center; gap:4px; padding:10px 2px; font-size:.8rem; background:var(--card); color:var(--ink); border-color:transparent; }
 #tools svg { width:26px; height:26px; fill:none; stroke:var(--accent); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#tools svg { stroke:var(--ink); }
 #tools button[aria-expanded="true"] { border-color:var(--accent); }
 
 dialog { width:min(34rem, 100%); max-width:100%; max-height:88dvh; margin:auto auto 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px); background:var(--card); color:var(--ink); border:0; border-radius:24px 24px 0 0; }
-dialog::backdrop { background:rgb(0 0 0 / .5); }
+dialog::backdrop { background:rgb(0 0 0 / .65); }
 dialog p .small { display:block; }
-.preview { background:var(--bg); border-radius:16px; padding:14px; margin-bottom:12px; }
+.preview { background:var(--raise); border-radius:16px; padding:14px; margin-bottom:12px; }
 .preview > strong { font:700 2rem/1.1 var(--num); }
 .preview > span { margin-left:8px; color:var(--soft); }
 .preview .macros { margin-top:10px; }
-.preview .protein strong { color:var(--protein); } .preview .carbs strong { color:var(--carbs); } .preview .fat strong { color:var(--fat); }
+.preview .macros span::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--dot); }
+.protein { --dot:var(--protein); } .carbs { --dot:var(--carbs); } .fat { --dot:var(--fat); }
 
-nav { position:fixed; bottom:0; left:0; right:0; display:flex; justify-content:center; align-items:center; gap:12px; padding:8px 24px calc(env(safe-area-inset-bottom) + 6px); background:var(--card); border-top:1px solid var(--line); }
-nav button { flex:1; max-width:10rem; background:transparent; color:var(--soft); border-color:transparent; }
-nav button[aria-current="page"] { color:var(--accent); }
-nav #nav-add { flex:none; width:58px; height:58px; padding:0; border-radius:50%; background:var(--accent); color:var(--on); font-size:2rem; line-height:1; }
-#toast { max-width:32rem; margin:0 auto; position:fixed; left:16px; right:16px; bottom:calc(env(safe-area-inset-bottom) + 88px); display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--ink); color:var(--bg); border-radius:16px; padding:8px 8px 8px 16px; }
+nav { position:fixed; bottom:0; left:0; right:0; display:flex; justify-content:center; align-items:center; gap:8px; padding:6px 16px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
+nav button { flex:1; max-width:9rem; display:grid; justify-items:center; gap:2px; padding:6px 0; font-size:.75rem; background:transparent; color:var(--soft); border-color:transparent; }
+nav svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+nav button[aria-current="page"] { color:var(--ink); }
+nav #nav-add { flex:none; width:54px; height:54px; margin-left:8px; padding:0; align-content:center; border-radius:50%; background:var(--accent); color:var(--on); font-size:2rem; line-height:1; }
+#toast { max-width:32rem; margin:0 auto; position:fixed; left:16px; right:16px; bottom:calc(env(safe-area-inset-bottom) + 88px); display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--raise); color:var(--ink); border:1px solid var(--line); border-radius:16px; padding:8px 8px 8px 16px; }
 #toast button { background:transparent; color:inherit; border-color:currentColor; }
 [hidden] { display:none !important; }
 .out:not(:empty) + details { margin-top:8px; }
@@ -118,3 +120,25 @@ nav #nav-add { flex:none; width:58px; height:58px; padding:0; border-radius:50%;
 #tool-restaurant .chips { margin-bottom:0; }
 #tool-restaurant .chip { flex:0 1 auto; padding:8px 14px; color:var(--ink); }
 #tool-restaurant .pair h2 { margin:0; }
+.settling { pointer-events:none; }
+#results > div > * + * { border-top:1px solid var(--line); }
+#results > .small, #results > div:not(.pair) > .small { border-top:0; }
+.metric h2 .quiet, .metric h2 select { min-height:44px; width:auto; margin:0; font-size:.9rem; }
+.headline { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin:0 0 6px; }
+.headline strong { font:700 1.6rem/1.2 var(--num); }
+.headline span { color:var(--soft); font-size:.9rem; }
+.chart { display:block; width:100%; touch-action:pan-y; }
+.chart text { fill:var(--soft); font-size:11px; font-variant-numeric:tabular-nums; }
+.chart .grid { stroke:var(--line); stroke-width:1; }
+.chart .zero { stroke:var(--soft); stroke-width:1; }
+.chart .ref { stroke:var(--soft); stroke-width:1.5; stroke-dasharray:6 4; }
+.chart .cursor { stroke:var(--other); stroke-width:1; }
+.mark.blue { fill:var(--carbs); } .mark.orange { fill:var(--protein); }
+.chart .trend { fill:none; stroke:var(--carbs); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.chart .dot-raw { fill:var(--other); }
+.key { display:flex; align-items:center; gap:8px; margin:4px 0 0; }
+.dash { width:20px; border-top:1.5px dashed var(--soft); }
+.read { margin:4px 0 0; min-height:1.3em; }
+table { width:100%; border-collapse:collapse; font-size:.9rem; }
+td { padding:6px 0; border-top:1px solid var(--line); }
+td:last-child { text-align:right; font-variant-numeric:tabular-nums; }

@@ -89,7 +89,7 @@ test('CSV leaves unknowns blank and defuses formulas', () => {
 });
 
 test('a backup restores exactly, and only with the right passphrase', async () => {
-  const payload = { made: '2026-12-21', data: { entries: [entry(food({ kcal: 10 }))], foods: [food({ kcal: 10 })], meals: [], burns: [] }, settings: { targets: { kcal: 2000 } } };
+  const payload = { made: '2026-12-21', data: { entries: [entry(food({ kcal: 10 }))], foods: [food({ kcal: 10 })], meals: [], burns: [], weights: [] }, settings: { targets: { kcal: 2000 } } };
   const text = await seal(await makeKey('correct horse battery'), payload);
   assert.ok(!text.includes('Oats'));
   assert.deepEqual(await unseal(text, 'correct horse battery'), payload);
@@ -163,4 +163,45 @@ test('chains match however the brand is written', () => {
   assert.ok(d.sameChain('In-N-Out Burger', 'In-N-Out') && d.sameChain('Chipotle Mexican Grill', 'Chipotle') && d.sameChain('Pokeworks', 'Poke Works'));
   assert.ok(!d.sameChain('Subway', 'KFC') && !d.sameChain('', 'KFC') && !d.sameChain('KFC', ''));
   assert.doesNotMatch(d.search(generic, 'chicken').slice(0, 6).map((f) => f.name).join(), /feet|skin/i);
+});
+
+test('one ranking mixes every source by how well it fits', () => {
+  const order = (q, list) => [...list].sort((a, b) => d.relevance(q, b) - d.relevance(q, a)).map((x) => [x.brand, x.name].filter(Boolean).join(' '));
+  assert.deepEqual(order('chicken breast', [{ name: 'Chicken breast, stewed, skin eaten' }, { name: 'Chicken Breast' }, { name: 'Chicken Breast', brand: 'Valbest' }, { name: 'Skinless Chicken Breast' }]),
+    ['Chicken Breast', 'Skinless Chicken Breast', 'Valbest Chicken Breast', 'Chicken breast, stewed, skin eaten']);
+  assert.deepEqual(order('chipotle chicken', [{ name: 'Cheese', brand: 'Chipotle Mexican Grill' }, { name: 'Chicken Breast' }, { name: 'Chicken', brand: 'Chipotle Mexican Grill' }, { name: 'Chicken Burrito', brand: 'Chipotle Mexican Grill' }]).slice(0, 2),
+    ['Chipotle Mexican Grill Chicken', 'Chipotle Mexican Grill Chicken Burrito']);
+});
+
+test('grocery brands are not restaurants', () => {
+  for (const b of ['Chipotle Mexican Grill', 'McDonald\'s', 'In-N-Out Burger', 'Pokeworks', 'The Cheesecake Factory', 'Whataburger']) assert.ok(d.isRestaurant(b), b);
+  for (const b of ['Valbest', 'Tyson', 'Kirkland Signature', 'Perdue', '']) assert.ok(!d.isRestaurant(b), b);
+  assert.ok(d.isRestaurant('Joe\'s Tacos', ['joes tacos']));
+  assert.deepEqual(d.chainsLike('taco b'), ['Taco Bell']);
+});
+
+test('weight trend smooths swings and catches up over gaps', () => {
+  const t = d.weightTrend([{ id: '2026-12-03', lb: 196 }, { id: '2026-12-01', lb: 190 }, { id: '2026-12-02', lb: 190 }]);
+  assert.deepEqual(t.map((x) => x.day), ['2026-12-01', '2026-12-02', '2026-12-03']);
+  assert.ok(Math.abs(t[2].trend - 190.6) < 1e-9);
+  assert.ok(d.weightTrend([{ id: '2026-11-01', lb: 200 }, { id: '2026-12-01', lb: 190 }])[1].trend < 191);
+});
+
+test('trend tables skip unlogged days instead of counting them as zero', () => {
+  const days = d.dayList('2026-03-02', 14);
+  assert.deepEqual([days[0], days.at(-1), days.length], ['2026-02-17', '2026-03-02', 14]);
+  const rows = d.dayTable({ entries: [entry(food({ kcal: 2000 }), 1, { date: '2026-03-01' })], burns: [{ id: '2026-03-01', active: 300, steps: 5000, workouts: [] }], profile: person }, days, () => null);
+  const eaten = (r) => (r.logged ? r.sum.kcal : null);
+  assert.equal(rows.filter((r) => r.logged).length, 1);
+  assert.deepEqual(d.bucket(rows, eaten, true).map((b) => b.value), [null, 2000]);
+  assert.ok(rows.at(-2).burned > 1500 && rows.at(-1).burned === null);
+});
+
+test('chart axes are clean, and columns start at zero', () => {
+  assert.deepEqual(d.axis([1850, 2210], false).ticks, [0, 1000, 2000, 3000]);
+  const a = d.axis([-700, 200], false);
+  assert.ok(a.min <= -700 && a.max >= 200 && a.ticks.includes(0));
+  const w = d.axis([186.2, 190.4, 170], true);
+  assert.ok(w.min >= 150 && w.max <= 200);
+  assert.ok(d.axis([0], false).max > 0);
 });
