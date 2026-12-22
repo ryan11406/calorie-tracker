@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['POST', '/auth/start'], ['GET', '/steps?date=2026-12-21'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['POST', '/auth/start'], ['GET', '/steps?date=2026-12-21'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -103,4 +103,26 @@ test('a busy photo model falls back to the backup', async () => {
     assert.equal(res.status, 200);
     assert.match(asked[1], /models\/backup:/);
   });
+});
+
+test('backups round-trip, only five are kept, and delete removes them', async () => {
+  const env = makeEnv();
+  const ids = [];
+  const real = Date.now;
+  let tick = real();
+  Date.now = () => ++tick;
+  try {
+    for (let i = 0; i < 6; i++) {
+      const res = await call(env, '/backup', { method: 'POST', body: JSON.stringify({ app: 'plate', v: 1, data: String(i).repeat(250000) }) });
+      ids.push((await res.json()).id);
+    }
+  } finally { Date.now = real; }
+  const { backups } = await (await call(env, '/backup')).json();
+  assert.deepEqual(backups.map((b) => b.id), ids.slice(1).reverse());
+  assert.equal((await (await call(env, '/backup/' + ids[5])).json()).data, '5'.repeat(250000));
+  assert.equal((await call(env, '/backup/' + ids[0])).status, 404);
+  assert.equal([...env.map.keys()].some((k) => k.startsWith(`backup:${ids[0]}`)), false);
+  assert.equal((await call(env, '/backup', { method: 'POST', body: '{"food":"plain"}' })).status, 400);
+  await call(env, '/data', { method: 'DELETE' });
+  assert.equal(env.map.has('backups'), false);
 });

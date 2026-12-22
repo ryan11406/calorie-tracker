@@ -6,7 +6,7 @@ const SCOPES = ['activity_and_fitness', 'health_metrics_and_measurements', 'slee
 const FATSECRET = 'https://platform.fatsecret.com/rest/server.api';
 const HEALTH = 'https://health.googleapis.com/v4';
 // Calls allowed per day, so a leaked code cannot burn through the free quotas.
-const DAILY = { ping: 500, barcode: 300, photo: 40, restaurant: 500, steps: 300, auth: 30, data: 20 };
+const DAILY = { ping: 500, barcode: 300, photo: 40, restaurant: 500, steps: 300, auth: 30, data: 20, backup: 60 };
 
 class Problem extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -114,6 +114,23 @@ async function restaurant(query, env) {
   return { foods: [data.foods?.food || []].flat() };
 }
 
+// Backups arrive already encrypted; the helper cannot read them.
+async function backupSave(request, env) {
+  if (Number(request.headers.get('Content-Length') || 0) > 5_000_000) throw new Problem(413, 'Backup too large.');
+  const text = await request.text();
+  let box;
+  try { box = JSON.parse(text); } catch { /* handled below */ }
+  if (text.length > 5_000_000) throw new Problem(413, 'Backup too large.');
+  if (box?.app !== 'plate' || typeof box.data !== 'string') throw new Problem(400, 'Not an encrypted backup.');
+  return { id: await vault(env, { op: 'backup', value: text, limit: 5 }) };
+}
+
+async function backupLoad(id, env) {
+  const text = await vault(env, { op: 'restore', key: id });
+  if (!text) throw new Problem(404, 'That backup is gone.');
+  return JSON.parse(text);
+}
+
 // Fitbit data through the Google Health API.
 const redirectUri = (request) => new URL('/auth/callback', request.url).href;
 const tokenKey = async (env) => crypto.subtle.importKey('raw', await sha256(`token:${env.ACCESS_CODE}:${env.GOOGLE_CLIENT_SECRET}`), 'AES-GCM', false, ['encrypt', 'decrypt']);
@@ -210,6 +227,9 @@ const ROUTES = [
   ['GET', /^\/restaurant$/, 'restaurant', (_m, req, env) => restaurant(new URL(req.url).searchParams.get('q'), env)],
   ['POST', /^\/auth\/start$/, 'auth', (_m, req, env) => authStart(req, env)],
   ['GET', /^\/steps$/, 'steps', (_m, req, env) => steps(new URL(req.url).searchParams.get('date') || '', env)],
+  ['POST', /^\/backup$/, 'backup', (_m, req, env) => backupSave(req, env)],
+  ['GET', /^\/backup$/, 'backup', async (_m, _req, env) => ({ backups: await vault(env, { op: 'backups' }) })],
+  ['GET', /^\/backup\/(\d+)$/, 'backup', (m, _req, env) => backupLoad(m[1], env)],
   ['DELETE', /^\/data$/, 'data', (_m, _req, env) => wipe(env)],
 ];
 

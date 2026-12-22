@@ -1,6 +1,8 @@
 import * as store from './store.js';
-import { validBarcode, productSummary, localDate, helperUrl } from './food.js';
+import { validBarcode, localDate, helperUrl } from './food.js';
 import { scanFile, scanLive } from './scanner.js';
+import * as ui from './ui.js';
+import { fromOpenFoodFacts } from './diary.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
@@ -63,10 +65,19 @@ async function lookUp(code) {
   $('digits').value = code;
   await task('barcode', $('lookup'), async () => {
     if (!validBarcode(code)) throw new Error('That number fails the barcode check. Scan again or retype it.');
+    // A product already saved on the phone works with no signal.
+    const saved = (await store.all('foods')).find((f) => f.id === 'off-' + code);
+    if (saved) { show('barcode', saved.name, 'ok'); ui.addFood(saved); return; }
     const data = await api('/barcode/' + code);
-    if (!data.found) { show('barcode', `${code} is not in Open Food Facts. Label scanning comes in Phase 3.`, 'ok'); return; }
-    const p = productSummary(data.product);
-    show('barcode', [el('strong', p.name), el('div', p.basis), list(p.lines), el('div', 'Source: Open Food Facts')], 'ok');
+    const food = data.found ? fromOpenFoodFacts(code, data.product) : null;
+    if (!food || food.nutrients.kcal === undefined) {
+      const make = Object.assign(el('button', 'Add it from the label'), { className: 'quiet', onclick: () => ui.newFood('off-' + code) });
+      show('barcode', [el('div', `${code}: ${food ? 'no calories listed' : 'not in Open Food Facts'}.`), make], 'ok');
+      return;
+    }
+    await store.put('foods', food);
+    show('barcode', [el('strong', food.name), el('div', 'Source: Open Food Facts')], 'ok');
+    ui.addFood(food);
   });
 }
 
@@ -150,7 +161,7 @@ $('copy').onclick = async () => {
 };
 
 $('wipe').onclick = () => {
-  if (!confirm('Delete your Google token and counters from the helper? This cannot be undone.')) return;
+  if (!confirm('Delete your Google token, backups and counters from the helper? This cannot be undone.')) return;
   task('wipe', $('wipe'), async () => { await api('/data', { method: 'DELETE' }); show('wipe', 'Deleted.', 'ok'); });
 };
 
@@ -159,5 +170,6 @@ $('wipe').onclick = () => {
   $('url').value = (await store.get('url')) || '';
   $('code').value = (await store.get('code')) || '';
   navigator.storage?.persist?.();
+  await ui.start(api);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 })();
