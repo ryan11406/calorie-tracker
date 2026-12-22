@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as d from '../diary.js';
 import { seal, unseal, makeKey } from '../backup.js';
 
@@ -60,4 +61,20 @@ test('a backup restores exactly, and only with the right passphrase', async () =
 test('amounts read naturally', () => {
   const f = food({ kcal: 1 }, [{ label: '1 cup', factor: 1 }, { label: 'g', factor: 0.01 }]);
   assert.deepEqual([[0, 1], [0, 1.25], [1, 150]].map(([unit, qty]) => d.amountText({ food: f, unit, qty })), ['1 cup', '1.25 × 1 cup', '150 g']);
+});
+
+const generic = JSON.parse(readFileSync(new URL('../data/generic.json', import.meta.url))).map(d.fromGeneric);
+
+test('USDA foods load with sane values and portions', () => {
+  assert.ok(generic.length > 5000);
+  for (const f of generic) {
+    assert.ok(f.nutrients.kcal >= 0 && f.nutrients.kcal <= 902, f.name);
+    assert.ok(f.servings.every((s) => s.label && s.factor > 0), f.name);
+  }
+  const banana = generic.find((f) => f.name === 'Banana, raw');
+  assert.equal(Math.round(d.entryNutrients(d.makeEntry(banana, 0, 1, 'x', 'Lunch')).kcal), Math.round(banana.nutrients.kcal * 1.26));
+});
+
+test('common searches put the plain food first', () => {
+  for (const [q, want] of [['banana', /^Banana, raw/], ['peanut butter', /^Peanut butter$/], ['eggs', /^Egg/], ['milk', /^Milk/], ['egg', /^Egg(?!nog| roll)/]]) assert.match(d.search(generic, q)[0].name, want);
 });

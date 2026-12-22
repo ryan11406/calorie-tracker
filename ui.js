@@ -263,7 +263,7 @@ async function genericFoods() {
   try {
     const res = await fetch('data/generic.json');
     if (!res.ok) throw new Error();
-    generic = (await res.json()).map(([id, name, nutrients, portion, grams]) => ({ id: 'usda-' + id, name, source: 'USDA FoodData Central', nutrients, servings: d.servingsPer100g(portion, grams) }));
+    generic = (await res.json()).map(d.fromGeneric);
   } catch { return []; }
   return generic;
 }
@@ -291,7 +291,7 @@ async function drawFinder() {
     const rows = [...mine, ...past, ...usda].map((f) => foodRow(f));
     out.replaceChildren(...rows);
     if (!rows.length) out.append(el('p', { className: 'small', textContent: 'No matches. Scan its barcode, or make your own food below.' }));
-    if (!generic) out.append(el('p', { className: 'small', textContent: 'The basic food list (USDA) isn’t added yet, so this searches only your foods.' }));
+    if (!generic) out.append(el('p', { className: 'small', textContent: 'The basic food list couldn’t load, so this searched only your foods.' }));
     return;
   }
   let rows;

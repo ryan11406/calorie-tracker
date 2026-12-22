@@ -47,6 +47,11 @@ $('save').onclick = () => task('helper', $('save'), async () => {
   show('helper', missing.length ? `Connected. Keys still to add: ${missing.join(', ')}.` : 'Connected. All keys are set.', 'ok');
 });
 
+$('copy-code').onclick = async () => {
+  try { await navigator.clipboard.writeText($('code').value); show('helper', 'Access code copied. Paste it only into this app or your password manager.'); }
+  catch { show('helper', 'Could not copy. Try again.', 'bad'); }
+};
+
 $('make').onclick = async () => {
   if ($('code').value && !confirm('Replace the current access code? You must update it in Cloudflare too.')) return;
   const code = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');

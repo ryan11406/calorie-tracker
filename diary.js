@@ -23,6 +23,16 @@ export function servingsPer100g(name, grams) {
   return list;
 }
 
+// Must match FIELDS in tools/build-foods.py.
+const GENERIC_FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'satfat', 'sodium', 'potassium', 'calcium', 'iron', 'vitaminD', 'caffeine'];
+export function fromGeneric([id, name, values, portions]) {
+  return {
+    id: 'usda-' + id, name, source: 'USDA FoodData Central',
+    nutrients: clean(Object.fromEntries(GENERIC_FIELDS.map((k, i) => [k, values[i]]))),
+    servings: [...portions.map(([label, grams]) => ({ label, factor: grams / 100 })), ...servingsPer100g()],
+  };
+}
+
 export function fromOpenFoodFacts(code, p) {
   const n = p.nutriments || {};
   // Open Food Facts lists minerals and vitamins in grams per 100 g.
@@ -85,13 +95,29 @@ export function recipeFood(id, name, items, portions) {
   return { id, name, source: 'My recipe', nutrients, servings: [{ label: 'serving', factor: 1 }] };
 }
 
+const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 export function search(foods, query, limit = 30) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const split = (text) => text.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
+  const words = split(query);
   if (!words.length) return [];
-  const hits = foods.filter((f) => words.every((w) => f.name.toLowerCase().includes(w)));
-  // Names that start with what was typed come first, then shorter (plainer) names.
-  const rank = (f) => (f.name.toLowerCase().startsWith(words[0]) ? 0 : 1);
-  return hits.sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length).slice(0, limit);
+  const hits = [];
+  for (const food of foods) {
+    const parts = split(food.name.replace(' (general)', ''));
+    let score = 0;
+    for (const w of words) {
+      const exact = parts.indexOf(w);
+      const at = exact >= 0 ? exact : parts.findIndex((p) => p.startsWith(w));
+      if (at < 0) { score = -1; break; }
+      // Whole words early in the name count most.
+      score += at + (exact >= 0 ? 0 : 6);
+    }
+    if (score < 0) continue;
+    // "Milk (general)" and "Banana, raw" are what a bare word usually means.
+    if (/\(general\)$|, raw$/.test(food.name)) score -= 3;
+    if (parts.join(' ') === words.join(' ')) score -= 10;
+    hits.push([score + parts.length, food]);
+  }
+  return hits.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, f]) => f);
 }
 
 export const ACTIVITY = [[1.2, 'Mostly sitting'], [1.375, 'Lightly active (1–3 workouts a week)'], [1.55, 'Active (3–5 workouts a week)'], [1.725, 'Very active (6–7 workouts a week)']];
