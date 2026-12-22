@@ -182,12 +182,19 @@ export function search(foods, query, limit = 30) {
     // "Milk (general)" and "Banana, raw" are what a bare word usually means.
     if (/\(general\)$|, raw$/.test(food.name)) score -= 3;
     if (parts.join(' ') === words.join(' ')) score -= 10;
+    // Odd cuts and imitations shouldn't lead a plain search like "chicken".
+    if (parts.length === 2 && words.length === 1 && /^(skin|feet|foot|neck|back|tail|liver|heart|gizzard|meatless|fat|bacon)$/.test(parts[1])) score += 8;
     hits.push([score + parts.length, food]);
   }
   return hits.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, f]) => f);
 }
 
 // Baseline activity as a share of resting burn. Same levels Cronometer documents.
+// Common US chains offered in the Restaurant tab. Any other can be added on the phone.
+export const CHAINS = ['Arby\'s', 'Burger King', 'Chick-fil-A', 'Chipotle', 'Costco', 'Culver\'s', 'Domino\'s', 'Dunkin\'', 'Five Guys', 'In-N-Out', 'Jack in the Box', 'KFC', 'McDonald\'s', 'Mendocino Farms', 'Panda Express', 'Panera Bread', 'Pizza Hut', 'Poke Works', 'Popeyes', 'Shake Shack', 'Starbucks', 'Subway', 'Sweetgreen', 'Taco Bell', 'Wendy\'s', 'Whataburger'];
+const plain = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export const sameChain = (brand, chain) => !!plain(chain) && plain(brand).includes(plain(chain));
+
 export const ACTIVITY = [[0.2, 'Sedentary: desk job (+20%)'], [0.375, 'Lightly active: exercise 1–3 days (+37.5%)'], [0.5, 'Moderately active: on your feet, or 3–5 days (+50%)'], [0.9, 'Very active: physical job or hard training (+90%)'], [0, 'None: only what the tracker measures']];
 export const RATES = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const AWAKE = 16 * 60;

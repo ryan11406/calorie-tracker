@@ -84,7 +84,7 @@ summary { min-height:44px; padding:12px 0 6px; color:var(--accent); font-size:.9
 #results > * + * { border-top:1px solid var(--line); }
 
 #find { min-height:50px; margin:0 0 10px; background:var(--card); border-color:transparent; border-radius:16px; }
-#tools { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+#tools { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
 #tools button { display:grid; justify-items:center; gap:4px; padding:10px 2px; font-size:.8rem; background:var(--card); color:var(--ink); border-color:transparent; }
 #tools svg { width:26px; height:26px; fill:none; stroke:var(--accent); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 #tools button[aria-expanded="true"] { border-color:var(--accent); }
@@ -115,3 +115,6 @@ nav #nav-add { flex:none; width:58px; height:58px; padding:0; border-radius:50%;
 .check input { flex:none; width:24px; height:24px; min-height:0; margin:0; accent-color:var(--accent); }
 #results h2 { margin:16px 0 4px; }
 #results div:empty, #results p:empty { display:none; }
+#tool-restaurant .chips { margin-bottom:0; }
+#tool-restaurant .chip { flex:0 1 auto; padding:8px 14px; color:var(--ink); }
+#tool-restaurant .pair h2 { margin:0; }

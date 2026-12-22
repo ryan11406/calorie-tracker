@@ -158,3 +158,9 @@ test('only the ID, your words and your amount of a FatSecret food are saved', ()
   const plain = d.makeEntry(food({ kcal: 1 }), 0, 1, 'x', 'Lunch');
   assert.equal(d.stripItem(plain), plain);
 });
+
+test('chains match however the brand is written', () => {
+  assert.ok(d.sameChain('In-N-Out Burger', 'In-N-Out') && d.sameChain('Chipotle Mexican Grill', 'Chipotle') && d.sameChain('Pokeworks', 'Poke Works'));
+  assert.ok(!d.sameChain('Subway', 'KFC') && !d.sameChain('', 'KFC') && !d.sameChain('KFC', ''));
+  assert.doesNotMatch(d.search(generic, 'chicken').slice(0, 6).map((f) => f.name).join(), /feet|skin/i);
+});

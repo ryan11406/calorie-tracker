@@ -427,35 +427,75 @@ async function genericFoods() {
   return generic;
 }
 
+const perServing = (food) => (food.nutrients.kcal === undefined || food.waiting ? '' : `${whole(food.nutrients.kcal * food.servings[0].factor * (food.servings[0].label === 'g' ? 100 : 1))} cal, ${food.servings[0].label === 'g' ? '100 g' : food.servings[0].label}`);
 function foodRow(food, detail, quick) {
   return el('div', { className: 'pair' },
-    el('button', { type: 'button', className: 'item', onclick: () => addFood(food) }, el('span', {}, food.name, el('span', { className: 'small', textContent: detail || food.source }))),
+    el('button', { type: 'button', className: 'item', onclick: () => addFood(food) }, el('span', {}, food.name, el('span', { className: 'small', textContent: detail || [perServing(food), food.source].filter(Boolean).join(' · ') }))),
     quick ? button('+', quick, 'round', `Add ${food.name} again`) : null);
 }
 
 const credit = () => el('p', { className: 'small' }, el('a', { href: 'https://platform.fatsecret.com', rel: 'noreferrer', textContent: 'Powered by fatsecret Platform API' }));
 const asked = new Map();
-// Restaurant and brand foods, looked up online once you pause typing.
-async function searchBrands(q, run, box, others) {
+// Restaurant mode points the same search box at restaurants only, or at one chain.
+let dining = false;
+let chain = null;
+
+// Online foods, looked up once you pause typing.
+async function searchOnline(q, run, box, others) {
   const say = (text) => box.replaceChildren(el('p', { className: 'small', textContent: text }));
-  if (q.length < 3) { say(others ? '' : 'Keep typing to search restaurants.'); return; }
+  const query = [chain, q].filter(Boolean).join(' ');
+  if (query.length < 3) { say(dining ? '' : others ? '' : 'Keep typing to search restaurants and brands.'); return; }
   if (!((await store.get('url')) && (await store.get('code')))) { say('Connect your helper in More to search restaurants too.'); return; }
-  if (!asked.has(q)) {
-    await new Promise((ok) => { setTimeout(ok, 500); });
+  if (!asked.has(query)) {
+    await new Promise((ok) => { setTimeout(ok, q ? 500 : 0); });
     if (run !== finderRun) return;
-    try { asked.set(q, (await api('/restaurant?q=' + encodeURIComponent(q))).foods.filter((f) => f.food_type === 'Brand')); } catch (e) {
+    try { asked.set(query, (await api(`/restaurant?q=${encodeURIComponent(query)}${chain ? '&many' : ''}`)).foods); } catch (e) {
       if (run === finderRun) say(`Restaurant search didn’t work. ${e.message}`);
       return;
     }
   }
   if (run !== finderRun) return;
-  const found = asked.get(q);
-  if (!found.length) { say(others ? 'No restaurant matches.' : 'No matches. Scan its barcode, or tap My own.'); return; }
-  box.replaceChildren(el('h2', 'Restaurants and brands'), ...found.map((f) => {
+  const all = asked.get(query);
+  const found = chain ? all.filter((f) => d.sameChain(f.brand_name, chain)) : dining ? all.filter((f) => f.food_type === 'Brand') : all;
+  if (!found.length) {
+    say(chain ? `fatsecret has nothing for ${chain}${q ? ` matching “${q}”` : ''}. Try other words, a photo, or My own.` : others ? 'No restaurant or brand matches.' : 'No matches. Scan its barcode, or tap My own.');
+    return;
+  }
+  box.replaceChildren(el('h2', chain || (dining ? 'Restaurants and brands' : 'Restaurants, brands and more')), ...found.map((f) => {
     const kcal = /Calories: ([\d.]+)/.exec(f.food_description)?.[1];
     const per = /^Per (.+?) - /.exec(f.food_description)?.[1];
-    return foodRow({ id: 'fs-' + f.food_id, name: [f.brand_name, f.food_name].filter(Boolean).join(' · '), typed: q, source: 'fatsecret' }, kcal ? `${Math.round(kcal)} cal · ${per}` : 'fatsecret');
+    const name = chain ? f.food_name : [f.brand_name, f.food_name].filter(Boolean).join(' · ');
+    return foodRow({ id: 'fs-' + f.food_id, name, typed: query, source: 'fatsecret' }, kcal ? `${whole(Number(kcal))} cal, ${per}` : 'fatsecret');
   }), credit());
+}
+
+async function drawChains() {
+  const box = $('tool-restaurant');
+  $('find').placeholder = chain ? `Search ${chain}` : dining ? 'Search restaurants' : 'Search foods and restaurants';
+  if (chain) {
+    box.replaceChildren(el('div', { className: 'pair' }, el('h2', chain), button('Change', () => pickChain(null))));
+    return;
+  }
+  const mine = (await store.get('chains')) || [];
+  const names = [...mine, ...d.CHAINS.filter((c) => !mine.some((m) => m.toLowerCase() === c.toLowerCase()))];
+  box.replaceChildren(el('div', { className: 'chips' }, names.map((c) => button(c, () => pickChain(c), 'chip')), button('Other…', otherChain, 'chip')));
+}
+async function pickChain(name) {
+  chain = name;
+  $('find').value = '';
+  // The ones you use move to the front.
+  if (name) await store.set('chains', [name, ...((await store.get('chains')) || []).filter((c) => c !== name)].slice(0, 30));
+  await drawChains();
+  drawFinder();
+}
+function otherChain() {
+  const name = el('input');
+  sheet('Another restaurant', field('Name', name), button('Show its menu', () => {
+    const typed = name.value.trim().slice(0, 40);
+    if (typed.length < 2) return;
+    $('sheet').close();
+    pickChain(typed);
+  }, ''));
 }
 
 let finderRun = 0;
@@ -466,6 +506,13 @@ async function drawFinder() {
   for (const b of $('meal-pick').children) b.setAttribute('aria-pressed', String(b.textContent === meal));
   for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   const repeat = d.recents(state.entries);
+  $('tabs').hidden = dining || !!q;
+  if (dining) {
+    const box = el('div', {}, el('p', { className: 'small', textContent: chain || q ? 'Searching…' : 'Pick a restaurant, or type a dish in the search box.' }));
+    out.replaceChildren(box);
+    if (chain || q) await searchOnline(q, run, box, 0);
+    return;
+  }
   if (q) {
     const mine = d.search(state.foods, q);
     const seen = new Set(mine.map((f) => f.id));
@@ -473,11 +520,11 @@ async function drawFinder() {
     const usda = d.search(await genericFoods(), q);
     if (run !== finderRun) return;
     const rows = [...mine, ...past].map((f) => foodRow(f));
-    const basics = el('div', {}, usda.slice(0, 6).map((f) => foodRow(f)));
-    if (usda.length > 6) basics.append(button('More basic foods', () => basics.replaceChildren(...usda.map((f) => foodRow(f))), 'quiet wide'));
-    const brands = el('div', {}, el('p', { className: 'small', textContent: 'Searching restaurants…' }));
+    const basics = el('div', {}, usda.slice(0, 4).map((f) => foodRow(f)));
+    if (usda.length > 4) basics.append(button('More basic foods', () => basics.replaceChildren(...usda.map((f) => foodRow(f))), 'quiet wide'));
+    const brands = el('div', {}, el('p', { className: 'small', textContent: 'Searching restaurants and brands…' }));
     out.replaceChildren(...rows, basics, ...(generic ? [] : [el('p', { className: 'small', textContent: 'The basic food list couldn’t load.' })]), brands);
-    await searchBrands(q, run, brands, rows.length + usda.length);
+    await searchOnline(q, run, brands, rows.length + usda.length);
     return;
   }
   let rows;
@@ -622,7 +669,7 @@ const payload = async () => {
   const data = {};
   for (const n of store.DATA_STORES) data[n] = await store.all(n);
   // The helper address and access code are deliberately left out.
-  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null } };
+  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, chains: await store.get('chains') || null } };
 };
 const note = (text, bad) => { $('out-backup').textContent = text; $('out-backup').classList.toggle('bad', !!bad); };
 
@@ -657,7 +704,7 @@ async function restore(text) {
   const found = await unseal(text, $('phrase').value);
   const count = found.data.entries.length;
   if (!confirm(`Replace everything in this app with the backup from ${new Date(found.made).toLocaleString()} (${count} diary entries)?`)) return;
-  const settings = Object.fromEntries(Object.entries(found.settings || {}).filter(([k, v]) => ['profile', 'targets'].includes(k) && v));
+  const settings = Object.fromEntries(Object.entries(found.settings || {}).filter(([k, v]) => ['profile', 'targets', 'chains'].includes(k) && v));
   await store.replaceAll(found.data, settings);
   await store.set('dirty', Date.now());
   await load();
@@ -718,6 +765,9 @@ function openTool(name) {
     b.setAttribute('aria-expanded', String(on));
     $('tool-' + b.dataset.tool).hidden = !on;
   }
+  const was = dining;
+  dining = name === 'restaurant';
+  if (dining || was) { chain = null; drawChains(); drawFinder(); }
 }
 
 export function showTab(name) {
