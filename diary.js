@@ -23,6 +23,18 @@ export function servingsPer100g(name, grams) {
   return list;
 }
 
+export const gramUnit = (food) => food.servings.findIndex((s) => s.label === 'g');
+// Adds gram and ounce units once we know what the food's first serving weighs.
+export function withGrams(food, grams) {
+  if (gramUnit(food) >= 0 || !(grams > 0)) return food;
+  const per = food.servings[0].factor / grams;
+  return { ...food, servings: [...food.servings, { label: 'g', factor: per }, { label: 'oz', factor: per * OUNCE }] };
+}
+export function itemGrams({ food, unit, qty }) {
+  const g = gramUnit(food);
+  return g < 0 ? undefined : (qty * food.servings[unit].factor) / food.servings[g].factor;
+}
+
 // Must match FIELDS in tools/build-foods.py.
 const GENERIC_FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'satfat', 'sodium', 'potassium', 'calcium', 'iron', 'vitaminD', 'caffeine'];
 export function fromGeneric([id, name, values, portions]) {
@@ -86,13 +98,15 @@ export function recents(entries, limit = 30) {
 export const copyEntries = (entries, date, meal) => entries.map((e, i) => ({ ...e, id: crypto.randomUUID(), at: Date.now() + i, date, meal: meal || e.meal }));
 
 // A recipe lists a nutrient only when every ingredient does.
-export function recipeFood(id, name, items, portions) {
+export function recipeFood(id, name, items, portions, cookedGrams) {
+  const parts = items.map(itemGrams);
+  const total = cookedGrams > 0 ? cookedGrams : parts.every((g) => g !== undefined) ? parts.reduce((a, b) => a + b, 0) : 0;
   const nutrients = {};
   for (const k of KEYS) {
     const values = items.map((i) => entryNutrients(i)[k]);
     if (values.length && values.every((v) => v !== undefined)) nutrients[k] = values.reduce((a, b) => a + b, 0) / portions;
   }
-  return { id, name, source: 'My recipe', nutrients, servings: [{ label: 'serving', factor: 1 }] };
+  return withGrams({ id, name, source: 'My recipe', nutrients, servings: [{ label: 'serving', factor: 1 }] }, total / portions);
 }
 
 const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);

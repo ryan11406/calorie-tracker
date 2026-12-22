@@ -189,12 +189,22 @@ async function log(food, unit, qty, inMeal = meal, note = true) {
 
 // Amount sheet, used for a new entry and for editing one.
 function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', replacing, save, extra = [] }) {
-  const unitBox = select(food.servings.map((s, i) => [i, s.label]), unit);
-  const qtyBox = number(qty ?? (['g'].includes(food.servings[unit].label) ? 100 : 1));
+  // Grams are always offered. If the weight isn't known yet, picking grams asks for it once.
+  const base = food;
+  const needsWeight = food.id !== 'water' && d.gramUnit(food) < 0;
+  const gramsAt = needsWeight ? food.servings.length : d.gramUnit(food);
+  const unitBox = select([...food.servings.map((s, i) => [i, s.label]), ...(needsWeight ? [[gramsAt, 'g']] : [])], unit);
+  const qtyBox = number(d.round(qty ?? (food.servings[unit].label === 'g' ? 100 : 1)));
+  if (qty) qtyBox.value = Math.round(qty * 100) / 100;
+  const weighBox = number();
+  const weigh = field(`How many grams is ${/^\d/.test(food.servings[0].label) ? '' : '1 '}${food.servings[0].label}?`, weighBox);
+  weigh.hidden = true;
+  let lastUnit = unit;
   const mealBox = select(d.MEALS.map((m) => [m, m]), d.MEALS.includes(inMeal) ? inMeal : mealNow());
   const preview = el('div', { className: 'preview' });
   const draw = () => {
-    const n = d.scale(food.nutrients, (num(qtyBox) || 0) * food.servings[unitBox.value].factor);
+    const n = d.scale(food.nutrients, (num(qtyBox) || 0) * (food.servings[unitBox.value]?.factor ?? NaN));
+    if (!food.servings[unitBox.value]) { preview.replaceChildren(el('span', 'Enter the weight below to use grams.')); return; }
 const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal || 0;
     const target = state.targets?.kcal;
     const left = target && n.kcal !== undefined ? Math.round(target - day - n.kcal) : null;
@@ -202,17 +212,41 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
       ...(left === null ? [] : [el('span', left < 0 ? `${whole(-left)} over for the day` : `leaves ${whole(left)} for the day`)]),
       el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', k in n ? `${whole(n[k])} g` : 'not listed')))));
   };
-  unitBox.onchange = () => { qtyBox.value = food.servings[unitBox.value].label === 'g' ? 100 : 1; draw(); };
+  // Switching to grams keeps the same amount of food; switching back starts at one.
+  const pick = () => {
+    const to = Number(unitBox.value);
+    const g = d.gramUnit(food);
+    weigh.hidden = !(needsWeight && to >= base.servings.length);
+    if (to === gramsAt && lastUnit !== gramsAt && g >= 0) qtyBox.value = Math.round(d.itemGrams({ food, unit: lastUnit, qty: num(qtyBox) || 1 }));
+    else if (to !== gramsAt) qtyBox.value = 1;
+    if (to !== gramsAt || g >= 0) lastUnit = to;
+    draw();
+    if (!weigh.hidden && !weighBox.value) weighBox.focus();
+  };
+  unitBox.onchange = pick;
+  weighBox.oninput = () => {
+    food = d.withGrams(base, num(weighBox));
+    if (d.gramUnit(food) >= 0) { qtyBox.value = Math.round(num(weighBox)); lastUnit = gramsAt; }
+    draw();
+  };
   qtyBox.oninput = draw;
   draw();
-  const sizes = el('div', { className: 'row' }, [0.5, 1, 1.5, 2].map((x) => button(`${x}×`, () => { qtyBox.value = x * (food.servings[unitBox.value].label === 'g' ? 100 : 1); draw(); })));
+  const sizes = el('div', { className: 'row' }, [0.5, 1, 1.5, 2].map((x) => button(`${x}×`, () => {
+    const now = food.servings[unitBox.value];
+    qtyBox.value = x * (now?.label === 'g' ? 100 : 1);
+    draw();
+  })), food.id === 'water' ? null : button('Grams', () => { unitBox.value = String(gramsAt); pick(); if (weigh.hidden || weighBox.value) qtyBox.select(); }));
   sheet(title, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })),
-    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), sizes, field('Meal', mealBox),
+    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, sizes, field('Meal', mealBox),
     el('div', { className: 'row' }, button('Save', async () => {
       const q = num(qtyBox);
+      if (!food.servings[unitBox.value]) { weighBox.focus(); return; }
       if (!(q > 0 && q < 100000)) { qtyBox.focus(); return; }
       $('sheet').close();
-      await save(Number(unitBox.value), q, mealBox.value);
+      // Remember a newly entered weight for next time.
+      const saved = food !== base && state.foods.find((f) => f.id === food.id);
+      if (saved) await store.put('foods', { ...saved, servings: food.servings });
+      await save(Number(unitBox.value), q, mealBox.value, food);
     }, ''), extra));
 }
 
@@ -222,7 +256,7 @@ export function addFood(food, onDone) {
   amountSheet(food, {
     unit: last && food.servings[last.unit] ? last.unit : 0,
     qty: last && food.servings[last.unit] ? last.qty : undefined,
-    save: async (unit, qty, m) => { meal = m; await log(food, unit, qty, m); onDone?.(); },
+    save: async (unit, qty, m, weighed) => { meal = m; await log(weighed, unit, qty, m); onDone?.(); },
     extra: [button(fav ? 'Remove favorite' : 'Add to favorites', async (e) => {
       const saved = state.foods.find((f) => f.id === food.id) || food;
       const on = !saved.favorite;
@@ -237,7 +271,7 @@ function editEntry(e) {
   const isWater = e.meal === 'Water';
   amountSheet(e.food, {
     unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', replacing: e.id,
-    save: async (unit, qty, m) => { await store.put('entries', { ...e, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
+    save: async (unit, qty, m, food) => { await store.put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
     extra: [button('Delete', async () => {
       await store.remove('entries', e.id);
       $('sheet').close();
@@ -326,9 +360,10 @@ function mealSheet(m) {
 export function newFood(barcodeId) {
   const name = el('input');
   const serving = el('input', { value: '1 serving' });
+  const weight = number();
   const boxes = d.NUTRIENTS.filter(([k]) => k !== 'water').map(([k, label, unit]) => [k, number(), label + (unit ? ` (${unit})` : '')]);
   const error = el('p', { className: 'small' });
-  sheet('New food', field('Name', name), field('Serving', serving),
+  sheet('New food', field('Name', name), field('Serving', serving), field('Serving weight in grams', weight),
     el('p', { className: 'small', textContent: 'Per serving. Leave blank anything you don’t know.' }),
     boxes.slice(0, 4).map(([, box, label]) => field(label, box)),
     el('details', {}, el('summary', 'More nutrients'), boxes.slice(4).map(([, box, label]) => field(label, box))),
@@ -336,7 +371,7 @@ export function newFood(barcodeId) {
     button('Save food', async () => {
       const nutrients = d.clean(Object.fromEntries(boxes.map(([k, box]) => [k, num(box)])));
       if (!name.value.trim() || nutrients.kcal === undefined) { error.textContent = 'A name and calories are needed.'; return; }
-      const food = { id: barcodeId || 'mine-' + crypto.randomUUID(), name: name.value.trim(), source: 'My food', nutrients, servings: [{ label: serving.value.trim() || 'serving', factor: 1 }] };
+      const food = d.withGrams({ id: barcodeId || 'mine-' + crypto.randomUUID(), name: name.value.trim(), source: 'My food', nutrients, servings: [{ label: serving.value.trim() || 'serving', factor: 1 }] }, num(weight));
       await store.put('foods', food);
       await changed();
       addFood(food);
@@ -347,6 +382,7 @@ async function newRecipe() {
   const items = [];
   const name = el('input');
   const portions = number(4);
+  const cooked = number();
   const find = el('input', { type: 'search' });
   const picks = el('div');
   const chosen = el('div');
@@ -365,11 +401,12 @@ async function newRecipe() {
     } }, el('span', f.name))));
   };
   const error = el('p', { className: 'small' });
-  sheet('New recipe', field('Name', name), field('Servings it makes', portions), field('Add an ingredient', find), picks, chosen, error,
+  sheet('New recipe', field('Name', name), field('Servings it makes', portions), field('Add an ingredient', find), picks, chosen, field('Finished weight in grams', cooked),
+    el('p', { className: 'small', textContent: 'Weigh the cooked dish if you can. Left blank, it uses the ingredients’ total.' }), error,
     button('Save recipe', async () => {
       const n = num(portions);
       if (!name.value.trim() || !items.length || !(n > 0) || items.some((i) => !(i.qty > 0))) { error.textContent = 'Name it, add ingredients with amounts, and say how many servings.'; return; }
-      const food = d.recipeFood('recipe-' + crypto.randomUUID(), name.value.trim(), items, n);
+      const food = d.recipeFood('recipe-' + crypto.randomUUID(), name.value.trim(), items, n, num(cooked));
       await store.put('foods', food);
       await changed();
       addFood(food);

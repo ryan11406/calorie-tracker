@@ -78,3 +78,12 @@ test('USDA foods load with sane values and portions', () => {
 test('common searches put the plain food first', () => {
   for (const [q, want] of [['banana', /^Banana, raw/], ['peanut butter', /^Peanut butter$/], ['eggs', /^Egg/], ['milk', /^Milk/], ['egg', /^Egg(?!nog| roll)/]]) assert.match(d.search(generic, q)[0].name, want);
 });
+
+test('any food can be logged in grams once a serving is weighed', () => {
+  const f = d.withGrams(food({ kcal: 200 }), 50);
+  assert.equal(Math.round(d.entryNutrients(d.makeEntry(f, d.gramUnit(f), 75, 'x', 'Lunch')).kcal), 300);
+  assert.equal(d.withGrams(f, 10), f);
+  const r = d.recipeFood('r', 'Mix', [d.makeEntry(f, 0, 2, 'x', 'Lunch')], 4);
+  assert.equal(Math.round(d.entryNutrients(d.makeEntry(r, d.gramUnit(r), 25, 'x', 'Lunch')).kcal), 100);
+  assert.ok(generic.every((g) => d.gramUnit(g) >= 0));
+});
