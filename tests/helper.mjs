@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker, { Vault } from '../helper/src/index.js';
+import { sign } from '../helper/src/oauth1.js';
+
+const CODE = 'x'.repeat(40);
+const makeEnv = (extra = {}) => {
+  const map = new Map();
+  const vault = new Vault({ storage: {
+    get: async (k) => map.get(k), put: async (k, v) => void map.set(k, v),
+    delete: async (k) => void map.delete(k), deleteAll: async () => map.clear(),
+  } });
+  return {
+    map, ACCESS_CODE: CODE, APP_ORIGIN: 'https://ryan11406.github.io', GEMINI_MODEL: 'm',
+    VAULT: { idFromName: () => 1, get: () => ({ fetch: (url, init) => vault.fetch(new Request(url, init)) }) },
+    ...extra,
+  };
+};
+const call = (env, path, { code = CODE, ...init } = {}) =>
+  worker.fetch(new Request('https://h.example.workers.dev' + path, { ...init, headers: { Authorization: `Bearer ${code}`, ...init.headers } }), env);
+const withFetch = async (fake, run) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = fake;
+  try { await run(); } finally { globalThis.fetch = real; }
+};
+
+test('OAuth 1.0 signature matches the published specification example', async () => {
+  const got = await sign('GET', 'http://photos.example.net/photos', {
+    oauth_consumer_key: 'dpf43f3p2l4k3l03', oauth_token: 'nnch734d00sl2jdk', oauth_signature_method: 'HMAC-SHA1',
+    oauth_timestamp: '1191242096', oauth_nonce: 'kllo9940pd9333jh', oauth_version: '1.0', file: 'vacation.jpg', size: 'original',
+  }, 'kd94hf93k423kf44', 'pfkkdhi9sl3r4s00');
+  assert.equal(got, 'tR3+Ty81lMeYAr/Fid0kMTYa/WM=');
+});
+
+test('every route needs the access code', async () => {
+  const env = makeEnv();
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['POST', '/auth/start'], ['GET', '/steps?date=2026-12-21'], ['DELETE', '/data']]) {
+    assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
+  }
+  assert.equal((await call(env, '/ping')).status, 200);
+});
+
+test('wrong guesses get blocked but the right code still works', async () => {
+  const env = makeEnv();
+  let last;
+  for (let i = 0; i < 25; i++) last = await call(env, '/ping', { code: 'bad' });
+  assert.equal(last.status, 429);
+  assert.equal((await call(env, '/ping')).status, 200);
+});
+
+test('a short or missing access code locks the helper', async () => {
+  assert.equal((await call(makeEnv({ ACCESS_CODE: 'short' }), '/ping', { code: 'short' })).status, 503);
+});
+
+test('barcode lookup passes the product through and reports misses', async () => {
+  await withFetch(async (url) => (String(url).includes('111111111111') ? new Response('{}', { status: 404 }) : Response.json({ status: 1, product: { product_name: 'Test' } })), async () => {
+    assert.equal((await (await call(makeEnv(), '/barcode/012345678905')).json()).found, true);
+    assert.equal((await (await call(makeEnv(), '/barcode/111111111111')).json()).found, false);
+  });
+});
+
+test('photo limit is reported plainly', async () => {
+  await withFetch(async () => new Response('{}', { status: 429 }), async () => {
+    const res = await call(makeEnv({ GEMINI_API_KEY: 'k' }), '/photo', { method: 'POST', body: '{"image":"abc"}' });
+    assert.equal(res.status, 429);
+    assert.match((await res.json()).error, /by hand/);
+  });
+});
+
+test('restaurant search returns a list even for one result', async () => {
+  await withFetch(async () => Response.json({ foods: { food: { food_id: '1' } } }), async () => {
+    const res = await call(makeEnv({ FATSECRET_KEY: 'k', FATSECRET_SECRET: 's' }), '/restaurant?q=taco');
+    assert.equal((await res.json()).foods.length, 1);
+  });
+});
+
+test('Google sign-in stores an encrypted token and reads steps', async () => {
+  const env = makeEnv({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' });
+  assert.equal((await call(env, '/steps?date=2026-12-21')).status, 409);
+  const { url } = await (await call(env, '/auth/start', { method: 'POST' })).json();
+  const state = new URL(url).searchParams.get('state');
+  await withFetch(async (u) => {
+    if (String(u).includes('oauth2')) return Response.json({ access_token: 'a', refresh_token: 'very-secret-token' });
+    return Response.json({ rollupDataPoints: [{ steps: { countSum: '4321' } }] });
+  }, async () => {
+    assert.equal((await call(env, '/auth/callback?state=wrong&code=c')).status, 400);
+    assert.equal((await call(env, `/auth/callback?state=${state}&code=c`)).status, 200);
+    assert.equal((await call(env, `/auth/callback?state=${state}&code=c`)).status, 400, 'state works once');
+    assert.ok(!JSON.stringify([...env.map]).includes('very-secret-token'));
+    assert.equal((await (await call(env, '/steps?date=2026-12-21')).json()).steps, 4321);
+    assert.equal((await call(env, '/data', { method: 'DELETE' })).status, 200);
+    assert.equal((await call(env, '/steps?date=2026-12-21')).status, 409);
+  });
+});

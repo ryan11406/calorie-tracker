@@ -1,0 +1,15 @@
+{
+  "name": "calorie-helper",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Request logs are off so nothing about your food or health is recorded.
+  "observability": { "enabled": false },
+  "vars": {
+    "APP_ORIGIN": "https://ryan11406.github.io",
+    "GEMINI_MODEL": "gemini-3.5-flash"
+  },
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "Vault" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }]
+}

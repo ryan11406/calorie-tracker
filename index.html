@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; connect-src 'self' https://cdn.jsdelivr.net https://*.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1815" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Plate">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Plate</title>
+</head>
+<body>
+<main>
+  <header><h1>Plate</h1><p>Phase 0: proving the connections</p></header>
+  <p id="install" class="note" hidden>Open this page in Safari, tap Share, then Add to Home Screen. Do your setup in the Home Screen app.</p>
+
+  <section>
+    <h2>Helper <span id="dot-helper" class="dot"></span></h2>
+    <label>Helper address<input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://calorie-helper.yourname.workers.dev"></label>
+    <label>Access code<input id="code" type="password" autocapitalize="off" autocorrect="off" autocomplete="off"></label>
+    <div class="row"><button id="save">Save and test</button><button id="make" class="quiet">Make a new code</button></div>
+    <p id="out-helper" class="out" aria-live="polite"></p>
+  </section>
+
+  <section>
+    <h2>1. Barcode <span id="dot-barcode" class="dot"></span></h2>
+    <div id="camera"></div>
+    <div class="row"><button id="scan">Scan with camera</button><label class="button quiet">Use a photo<input id="scan-file" type="file" accept="image/*" capture="environment" hidden></label></div>
+    <label>Or type the number<input id="digits" inputmode="numeric"></label>
+    <button id="lookup" class="quiet">Look up</button>
+    <div id="out-barcode" class="out" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <h2>2. Food photo <span id="dot-photo" class="dot"></span></h2>
+    <p class="small">The photo goes to Google's free Gemini tier. People at Google may review it, so keep faces and papers out.</p>
+    <label class="button">Take or choose a photo<input id="meal" type="file" accept="image/*" hidden></label>
+    <div id="out-photo" class="out" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <h2>3. Restaurant item <span id="dot-restaurant" class="dot"></span></h2>
+    <label>Search<input id="query" type="search" placeholder="chipotle chicken"></label>
+    <button id="search">Search</button>
+    <div id="out-restaurant" class="out" aria-live="polite"></div>
+    <p class="small"><a href="https://platform.fatsecret.com" rel="noreferrer">Powered by fatsecret</a></p>
+  </section>
+
+  <section>
+    <h2>4. Today's steps <span id="dot-steps" class="dot"></span></h2>
+    <div class="row"><button id="steps">Get today's steps</button><button id="signin" class="quiet">Sign in with Google</button></div>
+    <div id="signin-link" hidden><p class="small">Copy this link, then paste it into Safari. It works for 10 minutes.</p><button id="copy" class="quiet">Copy sign-in link</button></div>
+    <p id="out-steps" class="out" aria-live="polite"></p>
+  </section>
+
+  <section>
+    <h2>Privacy</h2>
+    <p class="small">Barcode data: <a href="https://world.openfoodfacts.org" rel="noreferrer">Open Food Facts</a> (ODbL). This removes your Google token and counters from the helper.</p>
+    <button id="wipe" class="danger">Delete everything in the helper</button>
+    <p id="out-wipe" class="out" aria-live="polite"></p>
+  </section>
+  <footer class="small">Version <span id="version">1</span></footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
