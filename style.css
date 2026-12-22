@@ -162,3 +162,8 @@ dialog .pair > span .small { display:block; }
 dialog .pair > .quiet, dialog .pair > button:not(.item) { flex:none; padding-left:12px; padding-right:12px; }
 dialog .pair > .round { padding:0 !important; }
 @media (max-width:360px) { .days h1 { font-size:1.35rem; } }
+.sizes { display:grid; grid-template-columns:auto repeat(4, 1fr); gap:8px; align-items:center; margin-top:12px; }
+.sizes span { padding-right:4px; color:var(--soft); }
+.sizes button { min-width:0; margin:0; padding-left:0; padding-right:0; }
+.sizes + p, .sizes + .one { margin:8px 0 16px; }
+dialog .pair > label { align-self:flex-start; }

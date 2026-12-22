@@ -559,11 +559,11 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
   qtyBox.oninput = draw;
   draw();
   // Multiples of one serving, whichever unit is showing.
-  const sizes = el('div', { className: 'row' }, [0.5, 1, 1.5, 2].map((x) => button(`${x}×`, () => {
+  const sizes = el('div', { className: 'sizes' }, el('span', 'Servings:'), [0.5, 1, 1.5, 2].map((x) => button(String(x), () => {
     qtyBox.value = food.servings[unitBox.value]?.label === 'g' ? servingGrams(food, x) : x;
     draw();
-  })));
-  const one = !needsWeight && food.id !== 'water' && !/^[\d.]* ?g$/.test(food.servings[0].label) ? el('p', { className: 'small', textContent: `1× is ${/^\d/.test(food.servings[0].label) ? '' : '1 '}${food.servings[0].label}, ${servingGrams(food)} g` }) : null;
+  }, 'quiet', `${x} serving${x === 1 ? '' : 's'}`)));
+  const one = !needsWeight && food.id !== 'water' && !/^[\d.]* ?g$/.test(food.servings[0].label) ? el('p', { className: 'small one', textContent: `1 serving is ${/^1? ?serving$/i.test(food.servings[0].label) ? '' : `${/^\d/.test(food.servings[0].label) ? '' : '1 '}${food.servings[0].label}, `}${servingGrams(food)} g` }) : null;
   sheet(title, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })),
     food.brief ? el('p', { className: 'small', textContent: `Calories and macros only.${food.why ? ` ${food.why}` : ''}` }) : null,
     preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, sizes, one, hideMeal ? null : field('Meal', mealBox),
