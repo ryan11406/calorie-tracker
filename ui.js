@@ -509,6 +509,12 @@ function quickAdd(kcal) {
 }
 
 // Amount sheet, used for a new entry and for editing one.
+// Grams in some number of servings, or 100 g for a food with no other size.
+function servingGrams(food, count = 1) {
+  const grams = food.servings[0].label === 'g' ? 100 * count : d.itemGrams({ food, unit: 0, qty: count });
+  return grams < 100 ? Math.round(grams * 10) / 10 : Math.round(grams);
+}
+
 function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, extra = [] }) {
   // Grams are always offered. If the weight isn't known yet, picking grams asks for it once.
   const base = food;
@@ -552,14 +558,15 @@ const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal ||
   };
   qtyBox.oninput = draw;
   draw();
+  // Multiples of one serving, whichever unit is showing.
   const sizes = el('div', { className: 'row' }, [0.5, 1, 1.5, 2].map((x) => button(`${x}×`, () => {
-    const now = food.servings[unitBox.value];
-    qtyBox.value = x * (now?.label === 'g' ? 100 : 1);
+    qtyBox.value = food.servings[unitBox.value]?.label === 'g' ? servingGrams(food, x) : x;
     draw();
-  })), food.id === 'water' ? null : button('Grams', () => { unitBox.value = String(gramsAt); pick(); if (weigh.hidden || weighBox.value) qtyBox.select(); }));
+  })));
+  const one = !needsWeight && food.id !== 'water' && !/^[\d.]* ?g$/.test(food.servings[0].label) ? el('p', { className: 'small', textContent: `1× is ${/^\d/.test(food.servings[0].label) ? '' : '1 '}${food.servings[0].label}, ${servingGrams(food)} g` }) : null;
   sheet(title, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })),
     food.brief ? el('p', { className: 'small', textContent: `Calories and macros only.${food.why ? ` ${food.why}` : ''}` }) : null,
-    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, sizes, hideMeal ? null : field('Meal', mealBox),
+    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, sizes, one, hideMeal ? null : field('Meal', mealBox),
     el('div', { className: 'row' }, ...[[label, save, ''], ...(also ? [[also.label, also.save, 'quiet']] : [])].map(([text, run, look]) => button(text, async () => {
       const q = num(qtyBox);
       if (!food.servings[unitBox.value]) { weighBox.focus(); return; }
@@ -593,9 +600,12 @@ export async function addFood(asked, onDone) {
   if (!food) return;
   const last = d.recents(state.entries, 1000).find((e) => e.food.id === food.id);
   const fav = state.foods.find((f) => f.id === food.id)?.favorite;
+  // Grams first, filled in with your last amount or one serving. With no known weight, use servings.
+  const before = last && food.servings[last.unit] ? { unit: last.unit, qty: last.qty } : { unit: 0 };
+  const g = d.gramUnit(food);
+  const inGrams = before.qty ? Math.round(d.itemGrams({ food, ...before }) * 10) / 10 : g >= 0 && servingGrams(food);
   amountSheet(food, {
-    unit: last && food.servings[last.unit] ? last.unit : 0,
-    qty: last && food.servings[last.unit] ? last.qty : undefined,
+    ...(g >= 0 ? { unit: g, qty: inGrams } : before),
     save: async (unit, qty, m, weighed) => { meal = m; await log(weighed, unit, qty, m); onDone?.(); },
     also: { label: 'Add to plate', save: async (unit, qty, m, weighed) => { meal = m; await trayAdd(toItem(weighed, unit, qty)); drawFinder(); onDone?.(); } },
     extra: [button(fav ? 'Remove favorite' : 'Add to favorites', async (e) => {
