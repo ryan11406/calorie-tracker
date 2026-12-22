@@ -26,14 +26,15 @@ const num = (input) => (input.value.trim() === '' ? undefined : Number(input.val
 
 let api;
 let date = localDate();
-let state = { entries: [], foods: [], meals: [], targets: null };
+let state = { entries: [], foods: [], meals: [], burns: [], targets: null, profile: null };
 let generic = null;
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 && h >= 17 ? 'Dinner' : 'Snacks'; };
 let meal = mealNow();
 
 async function load() {
-  const [entries, foods, meals, targets] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets')]);
-  state = { entries, foods, meals, targets };
+  const [entries, foods, meals, burns, targets, profile] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile')]);
+  // Profiles saved before goal weight existed have no goalLb and wait for the form.
+  state = { entries, foods, meals, burns, targets, profile: profile?.goalLb ? profile : null };
 }
 async function changed() {
   await store.set('dirty', Date.now());
@@ -111,6 +112,62 @@ function hero(sum, partial, t) {
   ].filter(Boolean);
 }
 
+const burnFor = (day) => state.burns.find((b) => b.id === day);
+const targetsFor = (day) => d.dayTargets(state.targets, state.profile, burnFor(day));
+const row = (label, value, note) => el('div', { className: 'line' }, el('span', {}, label, note ? el('span', { className: 'small', textContent: note }) : null), el('span', value));
+
+function drawBurn() {
+  const p = state.profile;
+  const burn = burnFor(date);
+  const head = el('div', { className: 'pair' });
+  const refresh = button('Sync', () => sync(true), 'quiet');
+  if (!p) {
+    head.append(el('h2', {}, 'Burned', el('span', { className: 'small', textContent: burn?.active == null ? 'Add your goal weight to see this' : `${whole(burn.active)} active cal · ${whole(burn.steps)} steps` })), button('Set up', () => showTab('more'), ''));
+    $('burn').replaceChildren(head);
+    return;
+  }
+  const e = d.energy(p, burn);
+  const plan = d.plan(p);
+  const t = targetsFor(date);
+  const synced = burn ? `${burn.steps == null ? '' : whole(burn.steps) + ' steps · '}synced ${new Date(burn.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Not synced for this day';
+  head.append(el('h2', {}, `Burned ${whole(e.total)} cal`, el('span', { className: 'small', textContent: synced })), refresh);
+  const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
+  const base = state.targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : state.targets ? [row('Your own target', whole(state.targets.kcal))] : [];
+  const floorNote = state.targets?.auto && plan.change < 0 && t.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
+  $('burn').replaceChildren(head, el('details', {}, el('summary', 'How this adds up'),
+    row('Resting (BMR)', whole(e.bmr)),
+    row('Baseline activity left', whole(e.adjusted), `${whole(e.baseline)} at the start of the day`),
+    row('Activity from Google Health', whole(e.tracker), 'outside workouts'),
+    row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${w.name}, ${w.minutes} min`).join(' · ')),
+    row('Total burned', whole(e.total)),
+    state.targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null));
+}
+
+// Brings in the shown day, yesterday and today. Asks Google at most every 10 minutes unless tapped.
+let syncing = false;
+export async function sync(asked) {
+  if (syncing || (!asked && Date.now() - ((await store.get('syncAt')) || 0) < 600000)) return;
+  if (!asked && !((await store.get('url')) && (await store.get('code')))) return;
+  syncing = true;
+  const say = (text, bad) => { $('out-steps').textContent = text; $('out-steps').classList.toggle('bad', !!bad); $('dot-steps').className = `dot ${bad ? 'bad' : 'ok'}`; };
+  try {
+    const today = localDate();
+    const reads = [api(`/activity?from=${shift(today, -1)}&days=2`)];
+    if (asked && date < shift(today, -1)) reads.push(api(`/activity?from=${date}&days=1`));
+    const days = (await Promise.all(reads)).flatMap((r) => r.days).filter((x) => x.active !== null || x.steps !== null || x.workouts.length);
+    const at = Date.now();
+    if (days.length) await store.put('burns', ...days.map(({ date: id, ...rest }) => ({ id, at, ...rest })));
+    await store.set('syncAt', at);
+    await changed();
+    const now = burnFor(today);
+    say(now ? `Today: ${now.steps == null ? '?' : whole(now.steps)} steps, ${now.active == null ? '?' : whole(now.active)} active calories.` : 'Connected, but nothing for today yet. Open the Google Health app to sync your Fitbit, then try again.');
+    if (asked) toast('Synced with Google Health.');
+  } catch (e) {
+    say(e.message, true);
+    if (asked || e.needsSignIn) toast(e.needsSignIn ? 'Google needs you to sign in again. Go to More, Google Health.' : e.message);
+  } finally { syncing = false; }
+}
+
 function drawWeek() {
   const logged = new Set(state.entries.map((e) => e.date));
   const [y, m, dd] = date.split('-').map(Number);
@@ -128,12 +185,13 @@ function drawWeek() {
 function drawDay() {
   const list = dayEntries();
   const { sum, partial } = d.totals(list);
-  const t = state.targets || {};
+  const t = targetsFor(date) || {};
   const today = localDate();
   $('date').value = date;
   $('day-name').textContent = date === today ? 'Today' : date === shift(today, -1) ? 'Yesterday' : new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   drawWeek();
   $('summary').replaceChildren(...hero(sum, partial, t));
+  drawBurn();
   $('water').textContent = `${Math.round(sum.water || 0)}${t.water ? ` of ${Math.round(t.water)}` : ''} fl oz`;
 
   $('meals').replaceChildren(...d.MEALS.map((name) => {
@@ -206,7 +264,7 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', r
     const n = d.scale(food.nutrients, (num(qtyBox) || 0) * (food.servings[unitBox.value]?.factor ?? NaN));
     if (!food.servings[unitBox.value]) { preview.replaceChildren(el('span', 'Enter the weight below to use grams.')); return; }
 const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal || 0;
-    const target = state.targets?.kcal;
+    const target = targetsFor(date)?.kcal;
     const left = target && n.kcal !== undefined ? Math.round(target - day - n.kcal) : null;
     preview.replaceChildren(el('strong', n.kcal === undefined ? 'Calories not listed' : `${whole(n.kcal)} cal`),
       ...(left === null ? [] : [el('span', left < 0 ? `${whole(-left)} over for the day` : `leaves ${whole(left)} for the day`)]),
@@ -415,41 +473,52 @@ async function newRecipe() {
 
 // ---- Targets ----
 async function drawProfile() {
-  const p = (await store.get('profile')) || { sex: 'male', activity: 1.375, rate: 0.5 };
+  const p = { sex: 'male', rateLb: 1, addBurned: true, ...(await store.get('profile')) };
+  // Older versions stored the full multiplier (1.2) rather than the share above resting (0.2).
+  if (!d.ACTIVITY.some(([v]) => v === p.activity)) p.activity = { 1.375: 0.375, 1.55: 0.5, 1.725: 0.9 }[p.activity] ?? 0.2;
   const sex = select([['male', 'Male'], ['female', 'Female']], p.sex);
   const age = number(p.age);
   const feet = number(p.heightIn ? Math.floor(p.heightIn / 12) : '');
   const inches = number(p.heightIn ? d.round(p.heightIn % 12) : '');
   const weight = number(p.weightLb);
+  const goal = number(p.goalLb);
+  const rate = select(d.RATES.map((r) => [r, r ? `${r} lb a week (${whole(r * 500)} cal a day)` : 'Maintain']), p.rateLb);
   const activity = select(d.ACTIVITY, p.activity);
-  const rate = select([[0.25, 'Gentle: 0.25% a week'], [0.5, 'Steady: 0.5% a week'], [0.75, 'Faster: 0.75% a week'], [1, 'Fastest: 1% a week'], [0, 'Maintain']], p.rate);
+  const add = el('input', { type: 'checkbox', checked: p.addBurned });
   const out = el('div', { className: 'out' });
   const edit = el('div');
+  let suggested = null;
   const showEdit = (t) => {
     const boxes = [['kcal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)'], ['fiber', 'Fiber (g)'], ['sodium', 'Sodium limit (mg)'], ['water', 'Water (fl oz)']].map(([k, label]) => [k, number(t[k]), label]);
     edit.replaceChildren(el('div', { className: 'grid' }, boxes.map(([, box, label]) => field(label, box))), button('Use these targets', async () => {
       const chosen = d.clean(Object.fromEntries(boxes.map(([k, box]) => [k, num(box)])));
-      const floor = sex.value === 'male' ? 1500 : 1200;
+      const floor = d.calorieFloor(sex.value);
       if (chosen.kcal !== undefined && chosen.kcal < floor) { out.textContent = `I won't set a target under ${floor} calories. Below that needs a doctor's supervision.`; return; }
+      // Left as suggested, calories keep following the plan. A typed number stays fixed.
+      const from = suggested || (state.targets?.auto ? state.targets : null);
+      chosen.auto = !!from && chosen.kcal === from.kcal;
+      if (suggested) await store.set('profile', suggested.profile);
       await store.set('targets', chosen);
       await changed();
-      out.textContent = 'Saved.';
+      await drawProfile();
+      toast('Targets saved.');
     }, ''));
   };
   if (state.targets) showEdit(state.targets);
   else edit.replaceChildren(el('p', { className: 'small', textContent: 'Fill in “About you” for a suggestion.' }));
-  const about = el('details', { open: !state.targets }, el('summary', 'About you'), field('Sex (used by the estimate)', sex), field('Age', age), el('div', { className: 'pair' }, field('Height, ft', feet), field('in', inches)),
-    field('Weight, lb', weight), field('Activity', activity), field('Pace', rate),
-    button('Suggest targets', async () => {
-      const profile = { sex: sex.value, age: num(age), heightIn: (num(feet) || 0) * 12 + (num(inches) || 0), weightLb: num(weight), activity: Number(activity.value), rate: Number(rate.value) };
-      const t = d.targets(profile);
-      if (!t) { out.textContent = 'Check age (18 or over), height and weight.'; return; }
-      await store.set('profile', profile);
-      out.textContent = `Estimated daily burn: ${t.burn}. Suggested: ${t.kcal} calories.` +
-        (t.floored ? ' Held at the minimum safe level, so the pace will be slower than you picked.' : '') +
-        (t.underweight ? ' Your height and weight are in the underweight range, so no calorie cut is suggested. Please talk to a doctor.' : '') +
-        ' These are estimates. Change anything, then approve.';
-      showEdit(t);
+  const about = el('details', { open: !state.targets || !state.profile }, el('summary', 'About you'), field('Sex (used by the estimate)', sex), field('Age', age), el('div', { className: 'pair' }, field('Height, ft', feet), field('in', inches)),
+    el('div', { className: 'pair' }, field('Weight, lb', weight), field('Goal weight, lb', goal)), field('Weight change', rate), field('Baseline activity', activity),
+    el('label', { className: 'check' }, add, el('span', 'Add calories burned above baseline to my target')),
+    el('p', { className: 'small', textContent: 'Trackers often overestimate calories burned. If your weight stalls, turn this off.' }),
+    button('Work out my target', () => {
+      const profile = { sex: sex.value, age: num(age), heightIn: (num(feet) || 0) * 12 + (num(inches) || 0), weightLb: num(weight), goalLb: num(goal), rateLb: Number(rate.value), activity: Number(activity.value), addBurned: add.checked };
+      const r = d.plan(profile);
+      if (r.error) { out.textContent = r.error; return; }
+      suggested = { kcal: r.targets.kcal, profile };
+      const done = r.weeks ? new Date(Date.now() + r.weeks * 7 * 86400000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : null;
+      out.replaceChildren(row('Resting (BMR)', whole(r.bmr)), row('Baseline activity', `+${whole(r.baseline)}`), r.change ? row(r.change < 0 ? 'Deficit' : 'Surplus', `${r.change < 0 ? '−' : '+'}${whole(Math.abs(r.change))}`) : '', row('Daily target', whole(r.targets.kcal)),
+        el('p', { className: 'small', textContent: [done && `At this pace you’d reach ${profile.goalLb} lb around ${done}.`, r.slowed && 'I limited the pace to 1% of your weight a week.', r.floored && 'Held at the minimum safe level, so it will be slower than you picked.', 'These are estimates. Change anything below, then tap Use these targets.'].filter(Boolean).join(' ') }));
+      showEdit(r.targets);
     }, ''));
   $('profile').replaceChildren(about, out, el('details', { open: true }, el('summary', 'Daily targets'), edit));
 }
@@ -591,7 +660,9 @@ export async function start(callHelper) {
   let today = localDate();
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && localDate() !== today) { today = date = localDate(); meal = mealNow(); drawDay(); }
+    if (!document.hidden) sync();
     autoBackup();
   });
+  sync();
   autoBackup();
 }

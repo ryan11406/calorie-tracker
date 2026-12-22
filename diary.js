@@ -134,27 +134,66 @@ export function search(foods, query, limit = 30) {
   return hits.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, f]) => f);
 }
 
-export const ACTIVITY = [[1.2, 'Mostly sitting'], [1.375, 'Lightly active (1–3 workouts a week)'], [1.55, 'Active (3–5 workouts a week)'], [1.725, 'Very active (6–7 workouts a week)']];
+// Baseline activity as a share of resting burn. Same levels Cronometer documents.
+export const ACTIVITY = [[0.2, 'Sedentary: desk job (+20%)'], [0.375, 'Lightly active: exercise 1–3 days (+37.5%)'], [0.5, 'Moderately active: on your feet, or 3–5 days (+50%)'], [0.9, 'Very active: physical job or hard training (+90%)'], [0, 'None: only what the tracker measures']];
+export const RATES = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const AWAKE = 16 * 60;
+const KCAL_PER_LB_WEEK = 500; // 3,500 kcal a pound, over 7 days
+export const calorieFloor = (sex) => (sex === 'male' ? 1500 : 1200);
 
-// Starting targets from the Mifflin-St Jeor estimate. Never below the floor, never faster than 1% a week.
-export function targets({ sex, age, heightIn, weightLb, activity, rate }) {
-  const male = sex === 'male';
-  const kg = weightLb * 0.45359237;
-  const cm = heightIn * 2.54;
-  if (!(age >= 18 && age <= 100 && kg >= 30 && kg <= 320 && cm >= 120 && cm <= 230)) return null;
-  const burn = (10 * kg + 6.25 * cm - 5 * age + (male ? 5 : -161)) * activity;
-  const underweight = kg / (cm / 100) ** 2 < 18.5;
-  const pace = underweight ? 0 : Math.min(Math.max(rate, 0), 1);
-  const floor = male ? 1500 : 1200;
-  const wanted = burn - (weightLb * (pace / 100) * 3500) / 7;
-  const kcal = Math.round(Math.max(floor, wanted) / 10) * 10;
-  const protein = Math.round(1.6 * kg);
+// Mifflin-St Jeor resting burn.
+export function restingBurn({ sex, age, heightIn, weightLb }) {
+  return 10 * weightLb * 0.45359237 + 6.25 * heightIn * 2.54 - 5 * age + (sex === 'male' ? 5 : -161);
+}
+
+// A day's burn. Tracker movement replaces the baseline guess calorie for calorie, and a workout
+// replaces the share of baseline for the time it took, so nothing is counted twice.
+export function energy(profile, burn) {
+  const bmr = restingBurn(profile);
+  const baseline = bmr * profile.activity;
+  const workouts = (burn?.workouts || []).filter((w) => w.kcal > 0);
+  const logged = workouts.reduce((t, w) => t + w.kcal, 0);
+  const minutes = Math.min(AWAKE, workouts.reduce((t, w) => t + w.minutes, 0));
+  const active = burn?.active ?? null;
+  const exercise = active === null ? logged : Math.min(logged, active);
+  const tracker = active === null ? 0 : active - exercise;
+  const adjusted = Math.max(0, baseline * (1 - minutes / AWAKE) - tracker);
+  return { bmr, baseline, adjusted, tracker, exercise, total: bmr + adjusted + tracker + exercise, above: Math.max(0, adjusted + tracker + exercise - baseline) };
+}
+
+// Calorie plan from the profile: maintenance, less the deficit for the chosen pounds a week.
+export function plan(profile) {
+  const { sex, age, heightIn, weightLb, goalLb, rateLb } = profile;
+  if (!(age >= 18 && age <= 100 && weightLb >= 66 && weightLb <= 700 && heightIn >= 47 && heightIn <= 91 && goalLb >= 66 && goalLb <= 700)) return { error: 'Check age (18 or over), height, weight and goal weight.' };
+  const lowest = (18.5 * (heightIn * 0.0254) ** 2) / 0.45359237;
+  if (goalLb < lowest && goalLb < weightLb) return { error: `That goal is in the underweight range for your height. The lowest I can plan for is ${Math.ceil(lowest)} lb. Below that, please talk to a doctor.` };
+  const { bmr, baseline } = energy(profile);
+  const maintain = bmr + baseline;
+  const way = Math.sign(goalLb - weightLb);
+  const rate = Math.min(rateLb, weightLb * 0.01);
+  const change = way * rate * KCAL_PER_LB_WEEK;
+  const floor = calorieFloor(sex);
+  const raw = maintain + change;
+  const kcal = Math.round(way < 0 ? Math.max(floor, raw) : raw);
+  const pace = way < 0 ? Math.max(0, (maintain - kcal) / KCAL_PER_LB_WEEK) : rate;
+  const protein = Math.round(1.6 * weightLb * 0.45359237);
   const fat = Math.round((kcal * 0.3) / 9);
   return {
-    kcal, protein, fat, carbs: Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4)),
-    fiber: Math.round((kcal / 1000) * 14), sodium: 2300, water: 64,
-    burn: Math.round(burn), floored: wanted < floor, underweight,
+    bmr, baseline, maintain, change, raw, floor, floored: way < 0 && raw < floor, slowed: rate < rateLb,
+    weeks: way && pace > 0.01 ? Math.abs(goalLb - weightLb) / pace : null,
+    targets: { kcal, protein, fat, carbs: Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4)), fiber: Math.round((kcal / 1000) * 14), sodium: 2300, water: 64 },
   };
+}
+
+// The target for one day. Calories burned above baseline are added when that setting is on,
+// and the macros grow with them so their ratio stays the same.
+export function dayTargets(targets, profile, burn) {
+  if (!targets?.kcal || !profile?.addBurned) return targets;
+  const { above } = energy(profile, burn);
+  const p = targets.auto ? plan(profile) : null;
+  const kcal = Math.round(p && !p.error ? (p.change < 0 ? Math.max(p.floor, p.raw + above) : p.raw + above) : targets.kcal + above);
+  const grow = kcal / targets.kcal;
+  return { ...targets, kcal, ...Object.fromEntries(['protein', 'carbs', 'fat'].filter((k) => targets[k] !== undefined).map((k) => [k, targets[k] * grow])) };
 }
 
 export function toCsv(entries) {

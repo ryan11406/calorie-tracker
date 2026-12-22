@@ -22,6 +22,7 @@
     <header class="days"><button id="prev" class="round quiet" aria-label="Previous day">‹</button><label><h1 id="day-name">Today</h1><input id="date" type="date" aria-label="Pick a day"></label><button id="next" class="round quiet" aria-label="Next day">›</button></header>
     <div id="week"></div>
     <section id="summary"></section>
+    <section id="burn" class="meal"></section>
     <div id="meals"></div>
     <section class="meal">
       <div class="pair"><h2>Water <span id="water" class="small"></span></h2><button id="water-undo" class="quiet">Undo</button><button id="water-8" class="quiet">+8</button><button id="water-16" class="quiet">+16</button></div>
@@ -92,8 +93,8 @@
     <p id="out-helper" class="out" aria-live="polite"></p>
   </section>
   <section>
-    <h2>Today's steps <span id="dot-steps" class="dot"></span></h2>
-    <div class="row"><button id="steps">Get today's steps</button><button id="signin" class="quiet">Sign in with Google</button></div>
+    <h2>Google Health <span id="dot-steps" class="dot"></span></h2>
+    <div class="row"><button id="steps">Sync now</button><button id="signin" class="quiet">Sign in with Google</button></div>
     <div id="signin-link" hidden><p class="small">Copy this link, then paste it into Safari. It works for 10 minutes.</p><button id="copy" class="quiet">Copy sign-in link</button></div>
     <p id="out-steps" class="out" aria-live="polite"></p>
   </section>
@@ -103,7 +104,7 @@
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 5 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 6 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav><button id="nav-today" aria-current="page">Today</button><button id="nav-add" aria-label="Add food">+</button><button id="nav-more">More</button></nav>

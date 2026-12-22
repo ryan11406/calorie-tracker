@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['POST', '/auth/start'], ['GET', '/steps?date=2026-12-21'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['GET', '/restaurant?q=a'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -76,20 +76,28 @@ test('restaurant search returns a list even for one result', async () => {
 
 test('Google sign-in stores an encrypted token and reads steps', async () => {
   const env = makeEnv({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' });
-  assert.equal((await call(env, '/steps?date=2026-12-21')).status, 409);
+  assert.equal((await call(env, '/activity?from=2026-12-21&days=2')).status, 409);
   const { url } = await (await call(env, '/auth/start', { method: 'POST' })).json();
   const state = new URL(url).searchParams.get('state');
   await withFetch(async (u) => {
     if (String(u).includes('oauth2')) return Response.json({ access_token: 'a', refresh_token: 'very-secret-token' });
-    return Response.json({ rollupDataPoints: [{ steps: { countSum: '4321' } }] });
+    const civilStartTime = { date: { year: 2026, month: 12, day: 21 } };
+    if (String(u).includes('/steps/')) return Response.json({ rollupDataPoints: [{ civilStartTime, steps: { countSum: '4321' } }] });
+    if (String(u).includes('/active-energy-burned/')) return Response.json({ rollupDataPoints: [{ civilStartTime, activeEnergyBurned: { kcalSum: 610.5 } }] });
+    // 05:30 UTC on the 22nd is still the 21st in Los Angeles.
+    return Response.json({ dataPoints: [{ exercise: { interval: { startTime: '2026-12-22T05:30:00Z', endTime: '2026-12-22T06:10:00Z', startUtcOffset: '-28800s' }, displayName: 'Run', activeDuration: '1800s', metricsSummary: { caloriesKcal: 380 } } }] });
   }, async () => {
     assert.equal((await call(env, '/auth/callback?state=wrong&code=c')).status, 400);
     assert.equal((await call(env, `/auth/callback?state=${state}&code=c`)).status, 200);
     assert.equal((await call(env, `/auth/callback?state=${state}&code=c`)).status, 400, 'state works once');
     assert.ok(!JSON.stringify([...env.map]).includes('very-secret-token'));
-    assert.equal((await (await call(env, '/steps?date=2026-12-21')).json()).steps, 4321);
+    const { days } = await (await call(env, '/activity?from=2026-12-21&days=2')).json();
+    assert.deepEqual(days, [
+      { date: '2026-12-21', steps: 4321, active: 610.5, workouts: [{ name: 'Run', minutes: 30, kcal: 380 }] },
+      { date: '2026-12-22', steps: null, active: null, workouts: [] },
+    ]);
     assert.equal((await call(env, '/data', { method: 'DELETE' })).status, 200);
-    assert.equal((await call(env, '/steps?date=2026-12-21')).status, 409);
+    assert.equal((await call(env, '/activity?from=2026-12-21&days=2')).status, 409);
   });
 });
 

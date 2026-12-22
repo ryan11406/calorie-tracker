@@ -6,7 +6,7 @@ const SCOPES = ['activity_and_fitness', 'health_metrics_and_measurements', 'slee
 const FATSECRET = 'https://platform.fatsecret.com/rest/server.api';
 const HEALTH = 'https://health.googleapis.com/v4';
 // Calls allowed per day, so a leaked code cannot burn through the free quotas.
-const DAILY = { ping: 500, barcode: 300, photo: 40, restaurant: 500, steps: 300, auth: 30, data: 20, backup: 60 };
+const DAILY = { ping: 500, barcode: 300, photo: 40, restaurant: 500, activity: 300, auth: 30, data: 20, backup: 60 };
 
 class Problem extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -178,32 +178,73 @@ async function authCallback(request, env) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.refresh_token) return page(502, `Google did not return a long-lived token (${data.error || res.status}). Try again.`);
   await saveToken(env, data.refresh_token);
-  return page(200, 'Signed in. Go back to the app and tap "Get today\'s steps".');
+  return page(200, 'Signed in. Go back to the app and tap "Sync now".');
 }
 
 const civil = (d) => ({ date: { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() } });
 
-async function steps(date, env) {
+async function healthToken(env) {
   need(env, 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
-  const start = new Date(`${date}T00:00:00Z`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(start.getTime())) throw new Problem(400, 'Bad date.');
   const again = new Problem(409, 'Sign in with Google again.', { needsSignIn: true });
   const refresh = await loadToken(env);
   if (!refresh) throw again;
-  const tokenRes = await googleToken(env, { grant_type: 'refresh_token', refresh_token: refresh });
-  const token = await tokenRes.json().catch(() => ({}));
+  const res = await googleToken(env, { grant_type: 'refresh_token', refresh_token: refresh });
+  const token = await res.json().catch(() => ({}));
   if (token.error === 'invalid_grant') throw again;
-  if (!tokenRes.ok) throw new Problem(502, `Google sign-in service error ${token.error || tokenRes.status}.`);
-  const res = await fetch(`${HEALTH}/users/me/dataTypes/steps/dataPoints:dailyRollUp`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ range: { start: civil(start), end: civil(new Date(start.getTime() + 86400000)) }, windowSizeDays: 1 }),
+  if (!res.ok) throw new Problem(502, `Google sign-in service error ${token.error || res.status}.`);
+  return token.access_token;
+}
+
+async function health(token, path, body) {
+  const res = await fetch(`${HEALTH}/users/me/dataTypes/${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Problem(502, `Google Health error ${res.status}: ${String(data.error?.message || '').slice(0, 200)}`);
-  const value = data.rollupDataPoints?.[0]?.steps;
-  const count = value?.countSum ?? value?.count_sum;
-  return { date, steps: count === undefined ? null : Number(count) };
+  return data;
+}
+
+const dayText = (d) => d.toISOString().slice(0, 10);
+const seconds = (text) => Number(String(text ?? '').replace(/s$/, '')) || 0;
+
+// Steps, active calories (resting burn excluded) and workouts for up to a week, per local day.
+async function activity(from, count, env) {
+  const start = new Date(`${from}T00:00:00Z`);
+  const days = Number(count || 1);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || Number.isNaN(start.getTime()) || !(days >= 1 && days <= 7)) throw new Problem(400, 'Bad date.');
+  const end = new Date(start.getTime() + days * 86400000);
+  const token = await healthToken(env);
+  const range = { range: { start: civil(start), end: civil(end) }, windowSizeDays: 1 };
+  const filter = `exercise.interval.civil_start_time >= "${dayText(start)}T00:00:00" AND exercise.interval.civil_start_time < "${dayText(end)}T00:00:00"`;
+  const [walked, burned, workouts] = await Promise.all([
+    health(token, 'steps/dataPoints:dailyRollUp', range),
+    health(token, 'active-energy-burned/dataPoints:dailyRollUp', range),
+    health(token, `exercise/dataPoints:reconcile?filter=${encodeURIComponent(filter)}`),
+  ]);
+  const out = Object.fromEntries(Array.from({ length: days }, (_, i) => {
+    const date = dayText(new Date(start.getTime() + i * 86400000));
+    return [date, { date, steps: null, active: null, workouts: [] }];
+  }));
+  const fill = (data, field, key, sum) => {
+    for (const point of data.rollupDataPoints || []) {
+      const d = point.civilStartTime?.date;
+      const day = d ? out[dayText(new Date(Date.UTC(d.year, d.month - 1, d.day)))] : days === 1 ? out[from] : null;
+      const value = point[field]?.[sum];
+      if (day && value !== undefined) day[key] = Number(value);
+    }
+  };
+  fill(walked, 'steps', 'steps', 'countSum');
+  fill(burned, 'activeEnergyBurned', 'active', 'kcalSum');
+  for (const { exercise: e } of workouts.dataPoints || []) {
+    const began = Date.parse(e?.interval?.startTime);
+    if (Number.isNaN(began)) continue;
+    const day = out[dayText(new Date(began + seconds(e.interval.startUtcOffset) * 1000))];
+    const length = seconds(e.activeDuration) || (Date.parse(e.interval.endTime) - began) / 1000 || 0;
+    day?.workouts.push({ name: String(e.displayName || e.exerciseType || 'Workout').slice(0, 60), minutes: Math.round(length / 60), kcal: Number(e.metricsSummary?.caloriesKcal) || 0 });
+  }
+  return { days: Object.values(out) };
 }
 
 async function wipe(env) {
@@ -226,7 +267,7 @@ const ROUTES = [
   ['POST', /^\/photo$/, 'photo', (_m, req, env) => photo(req, env)],
   ['GET', /^\/restaurant$/, 'restaurant', (_m, req, env) => restaurant(new URL(req.url).searchParams.get('q'), env)],
   ['POST', /^\/auth\/start$/, 'auth', (_m, req, env) => authStart(req, env)],
-  ['GET', /^\/steps$/, 'steps', (_m, req, env) => steps(new URL(req.url).searchParams.get('date') || '', env)],
+  ['GET', /^\/activity$/, 'activity', (_m, req, env) => { const q = new URL(req.url).searchParams; return activity(q.get('from') || '', q.get('days'), env); }],
   ['POST', /^\/backup$/, 'backup', (_m, req, env) => backupSave(req, env)],
   ['GET', /^\/backup$/, 'backup', async (_m, _req, env) => ({ backups: await vault(env, { op: 'backups' }) })],
   ['GET', /^\/backup\/(\d+)$/, 'backup', (m, _req, env) => backupLoad(m[1], env)],

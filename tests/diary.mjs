@@ -33,14 +33,53 @@ test('recents keep the last amount of each food, newest first', () => {
   assert.deepEqual(d.recents([a, b, a2]).map((e) => [e.food.id, e.qty]), [['a', 3], ['b', 1]]);
 });
 
-test('targets never go under the floor or over 1% a week', () => {
-  const small = d.targets({ sex: 'female', age: 40, heightIn: 60, weightLb: 110, activity: 1.2, rate: 1 });
-  assert.equal(small.kcal, 1200);
-  assert.ok(small.floored);
-  const big = { sex: 'male', age: 30, heightIn: 72, weightLb: 250, activity: 1.55 };
-  assert.equal(d.targets({ ...big, rate: 5 }).kcal, d.targets({ ...big, rate: 1 }).kcal);
-  assert.equal(d.targets({ ...big, age: 15, rate: 0.5 }), null);
-  assert.ok(d.targets({ sex: 'male', age: 30, heightIn: 72, weightLb: 130, activity: 1.2, rate: 1 }).underweight);
+const person = { sex: 'male', age: 35, heightIn: 70, weightLb: 190, goalLb: 170, rateLb: 1, activity: 0.2, addBurned: true };
+
+test('burn matches the worked example in Cronometer’s help', () => {
+  // Resting 1394, sedentary, one hour ride of 500: baseline 279 becomes 261, 482 above baseline, target 2155.
+  const p = { ...person, age: (10 * 190 * 0.45359237 + 6.25 * 70 * 2.54 + 5 - 1394) / 5, goalLb: 190 };
+  const e = d.energy(p, { active: null, workouts: [{ name: 'Ride', minutes: 60, kcal: 500 }] });
+  assert.deepEqual([e.bmr, e.baseline, e.adjusted, e.total].map(Math.round), [1394, 279, 261, 2155]);
+  assert.ok(Math.abs(e.above - 482.5) < 1);
+});
+
+test('tracker movement replaces baseline before it adds anything', () => {
+  const { baseline } = d.energy(person);
+  const part = d.energy(person, { active: 100, workouts: [] });
+  assert.equal(part.above, 0);
+  assert.ok(Math.abs(part.adjusted - (baseline - 100)) < 1e-6);
+  const full = d.energy(person, { active: baseline + 250, workouts: [] });
+  assert.equal(full.adjusted, 0);
+  assert.ok(Math.abs(full.above - 250) < 1e-6);
+  // A workout is already inside the active total, so it isn't added twice.
+  const mixed = d.energy(person, { active: 600, workouts: [{ minutes: 40, kcal: 400 }] });
+  assert.equal(mixed.tracker + mixed.exercise, 600);
+});
+
+test('a pound a week is a 500 calorie deficit, with floor and speed limits', () => {
+  const p = d.plan(person);
+  assert.equal(Math.round(p.maintain - p.targets.kcal), 500);
+  assert.equal(Math.round(p.weeks), 20);
+  assert.equal(d.plan({ ...person, goalLb: 190 }).change, 0);
+  const small = d.plan({ ...person, sex: 'female', heightIn: 62, weightLb: 130, goalLb: 115, rateLb: 2 });
+  assert.ok(small.floored && small.slowed && small.targets.kcal === 1200);
+  assert.match(d.plan({ ...person, goalLb: 100 }).error, /underweight/);
+  assert.ok(d.plan({ ...person, age: 15 }).error);
+});
+
+test('the day target grows only with burn above baseline, and only when switched on', () => {
+  const t = { ...d.plan(person).targets, auto: true };
+  assert.equal(d.dayTargets(t, person, { active: 100, workouts: [] }).kcal, t.kcal);
+  const { baseline } = d.energy(person);
+  const up = d.dayTargets(t, person, { active: baseline + 300, workouts: [] });
+  assert.ok(Math.abs(up.kcal - t.kcal - 300) <= 1);
+  assert.ok(up.protein > t.protein);
+  assert.equal(d.dayTargets(t, { ...person, addBurned: false }, { active: 2000, workouts: [] }), t);
+});
+
+test('a backup from before calories burned still restores', async () => {
+  const text = await seal(await makeKey('correct horse battery'), { made: '2026-12-21', data: { entries: [], foods: [], meals: [] }, settings: {} });
+  assert.deepEqual((await unseal(text, 'correct horse battery')).data.burns, []);
 });
 
 test('CSV leaves unknowns blank and defuses formulas', () => {
@@ -50,7 +89,7 @@ test('CSV leaves unknowns blank and defuses formulas', () => {
 });
 
 test('a backup restores exactly, and only with the right passphrase', async () => {
-  const payload = { made: '2026-12-21', data: { entries: [entry(food({ kcal: 10 }))], foods: [food({ kcal: 10 })], meals: [] }, settings: { targets: { kcal: 2000 } } };
+  const payload = { made: '2026-12-21', data: { entries: [entry(food({ kcal: 10 }))], foods: [food({ kcal: 10 })], meals: [], burns: [] }, settings: { targets: { kcal: 2000 } } };
   const text = await seal(await makeKey('correct horse battery'), payload);
   assert.ok(!text.includes('Oats'));
   assert.deepEqual(await unseal(text, 'correct horse battery'), payload);

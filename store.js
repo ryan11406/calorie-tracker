@@ -1,9 +1,9 @@
 // Everything kept on the phone. The database name is unique because SwingLab shares this web origin.
 // Upgrades only ever add stores, so an update can't erase saved data.
-export const DATA_STORES = ['entries', 'foods', 'meals'];
+export const DATA_STORES = ['entries', 'foods', 'meals', 'burns'];
 let db;
 const open = () => db || (db = new Promise((resolve, reject) => {
-  const r = indexedDB.open('calorie-tracker', 2);
+  const r = indexedDB.open('calorie-tracker', 3);
   r.onupgradeneeded = () => {
     const have = r.result.objectStoreNames;
     if (!have.contains('settings')) r.result.createObjectStore('settings');
@@ -32,7 +32,7 @@ export const replaceAll = (data, settings) => run([...DATA_STORES, 'settings'], 
   for (const name of DATA_STORES) {
     const s = t.objectStore(name);
     s.clear();
-    data[name].forEach((row) => s.put(row));
+    (data[name] || []).forEach((row) => s.put(row));
   }
   Object.entries(settings).forEach(([k, v]) => t.objectStore('settings').put(v, k));
 });

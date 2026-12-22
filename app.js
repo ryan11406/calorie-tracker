@@ -1,5 +1,5 @@
 import * as store from './store.js';
-import { validBarcode, localDate, helperUrl } from './food.js';
+import { validBarcode, helperUrl } from './food.js';
 import { scanFile, scanLive } from './scanner.js';
 import * as ui from './ui.js';
 import { fromOpenFoodFacts } from './diary.js';
@@ -148,10 +148,7 @@ $('search').onclick = () => task('restaurant', $('search'), async () => {
 });
 $('query').onkeydown = (e) => { if (e.key === 'Enter') $('search').click(); };
 
-$('steps').onclick = () => task('steps', $('steps'), async () => {
-  const data = await api('/steps?date=' + localDate());
-  show('steps', data.steps === null ? 'Connected, but no steps for today yet. Open the Google Health app to sync, then try again.' : `${data.steps.toLocaleString()} steps today`, 'ok');
-});
+$('steps').onclick = () => ui.sync(true);
 
 // The link is fetched first so the copy happens directly inside a tap, which iOS requires.
 let signInUrl;

@@ -31,6 +31,8 @@ export async function unseal(text, passphrase) {
     packed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.data));
   } catch { throw new Error('Wrong passphrase, or the file is damaged.'); }
   const payload = JSON.parse(new TextDecoder().decode(await pipe(new Uint8Array(packed), new DecompressionStream('gzip'))));
+  // Backups made before calories burned existed don't have that part.
+  if (payload.data && !payload.data.burns) payload.data.burns = [];
   if (!DATA_STORES.every((n) => Array.isArray(payload.data?.[n]) && payload.data[n].every((r) => r?.id))) throw new Error('This backup is incomplete.');
   return payload;
 }
