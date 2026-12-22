@@ -1000,7 +1000,7 @@ function importRecipe() {
       if (got.plain) {
         const r = readRecipe(pool, got.plain);
         const items = r.items.map(({ food, name, ...i }) => (food ? { ...inGrams(food, 1), ...(d.gramUnit(food) >= 0 ? { qty: i.grams } : {}), line: i.line, marinade: i.marinade, rough: i.rough } : { name, grams: i.grams, line: i.line, marinade: i.marinade }));
-        recipeSheet({ ...base, name: r.title, portions: r.servings, items, meat: r.meat || undefined, mode: r.marinadeUsed === 'all' ? 'all' : 'drained', plain: true });
+        recipeSheet({ ...base, name: r.title, portions: r.servings, items, meat: r.meat || undefined, usesAll: r.marinadeUsed === 'all', plain: true });
         return;
       }
       const items = (got.ingredients || []).slice(0, 60).map((i) => {
@@ -1010,7 +1010,7 @@ function importRecipe() {
         return food ? { ...inGrams(food, i.grams), ...rest } : { name: names.at(-1) || rest.line, grams: i.grams, ...rest };
       });
       const soaked = (got.ingredients || []).filter((i) => i.soaked).reduce((t, i) => t + (Number(i.raw) || 0), 0);
-      recipeSheet({ ...base, name: String(got.title || 'Imported recipe'), portions: got.servings > 0 ? Math.round(got.servings) : 4, items, meat: soaked ? Math.round(soaked) : undefined, mode: got.marinadeUsed === 'all' ? 'all' : 'drained' });
+      recipeSheet({ ...base, name: String(got.title || 'Imported recipe'), portions: got.servings > 0 ? Math.round(got.servings) : 4, items, meat: soaked ? Math.round(soaked) : undefined, usesAll: got.marinadeUsed === 'all' });
     } catch (e) { out.textContent = e.message; } finally { go.disabled = false; }
   }, '');
   sheet('Import a recipe', el('label', {}, 'Recipe link or text', box), go, out,
@@ -1036,7 +1036,11 @@ function recipeSheet(r) {
     totals.replaceChildren(el('div', { className: 'facts' }, el('span', { className: 'plate' }, plate(n), el('strong', {}, whole(n.kcal), el('small', 'cal'))),
       el('div', {}, MACROS.map(([k, label]) => el('p', { className: k }, el('b', label), ` ${whole(n[k])} g`)))),
     el('span', `Per serving.${r.siteKcal ? ` The recipe’s site says ${whole(r.siteKcal)} cal.` : ''}`));
-    kept.textContent = r.mode === 'all' ? 'Counting all of the marinade.' : `Counting ${Math.round(total * keep)} of ${Math.round(total)} g (${Math.round(keep * 100)}%). ${r.leftover >= 0 ? 'Based on what you weighed.' : r.meat > 0 ? 'Meat takes up roughly 5% of its raw weight. Weigh what’s left over for a better number.' : 'A rough guess until you enter the raw meat weight.'}`;
+const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.round(keep * 100)}%)`;
+    kept.textContent = r.mode === 'all' ? 'Counting all of the marinade.'
+      : r.leftover >= 0 ? `Counting ${part}, from what you weighed.`
+        : r.meat > 0 ? `Counting ${part} of the marinade. Meat holds about ${d.UPTAKE * 100}% of its raw weight: ${d.UPTAKE * 100}% of ${Math.round(r.meat)} g is ${Math.round(r.meat * d.UPTAKE)} g. Weigh what’s left over for a better number.`
+          : `Counting ${part} of the marinade, a rough guess until you enter the raw meat weight.`;
   };
   const bind = (key, value) => { const box = number(value); box.oninput = () => { r[key] = num(box); draw(); }; return box; };
   const name = el('input', { value: r.name });
@@ -1064,10 +1068,11 @@ function recipeSheet(r) {
     el('h3', 'Ingredients'), plainOnes.map(line),
     button('Add an ingredient', () => pickFood('', (food) => { r.items.push(inGrams(food)); }, { local: true, back: again, backText: 'Back to the recipe' })),
     soaking.length ? [el('h3', 'Marinade'), soaking.map(line), field('After marinating, the rest is', mode),
+      r.usesAll && r.mode !== 'all' ? el('p', { className: 'hint', textContent: 'This recipe seems to cook or serve the leftover marinade. If you do that, choose “Cooked into the dish”.' }) : null,
       r.mode === 'all' ? null : el('div', { className: 'pair' }, field('Raw meat weight, g', bind('meat', r.meat)), field('Leftover marinade, g', bind('leftover', r.leftover))), kept] : null,
     error, button('Save recipe', async () => {
       if (!r.name.trim() || !(r.portions > 0) || !r.items.some((i) => i.food && i.qty > 0)) { error.textContent = 'It needs a name, servings and at least one ingredient with an amount.'; return; }
-      const { fresh, plain, ...keepers } = r;
+      const { fresh, plain, usesAll, ...keepers } = r;
       const old = state.foods.find((f) => f.id === r.id);
       const food = { ...build(), favorite: old?.favorite, recipe: { ...keepers, name: r.name.trim() } };
       await put('foods', food);
