@@ -70,7 +70,7 @@ function chart({ points, ref, line, low, unit = '', label, color, onPick }) {
 let range = 30;
 let nutrient = 'protein';
 
-export function draw(root, { state, el, button, today, targetFor, logWeight, updateTargets, status }) {
+export function draw(root, { state, el, button, today, targetFor, logWeight, updateTargets, sources, status }) {
   const weekly = range > 31;
   const days = d.dayList(today, range);
   const table = d.dayTable(state, days, targetFor);
@@ -104,6 +104,9 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const burned = mean(past, spent);
   const active = mean(past, (r) => r.active);
 
+  const eatenHere = state.entries.filter((e) => e.date >= days[0] && e.date <= today);
+  const where = (key) => button('Which foods?', () => sources(key, eatenHere, `in ${range} days`));
+
   // Weight
   const trend = d.weightTrend(state.weights);
   const at = new Map(trend.map((t) => [t.day, t]));
@@ -129,7 +132,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const average = mean(past, amount);
   const aim = mean(logged.length ? logged : table, (r) => r.target?.[nutrient] ?? null);
 
-  const redraw = () => draw(root, { state, el, button, today, targetFor, logWeight, updateTargets, status });
+  const redraw = () => draw(root, { state, el, button, today, targetFor, logWeight, updateTargets, sources, status });
   const ranges = el('div', { className: 'chips' }, [7, 30, 90].map((n) => {
     const b = button(`${n} days`, () => { range = n; redraw(); status(n); }, 'chip');
     b.setAttribute('aria-pressed', String(n === range));
@@ -138,7 +141,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const open = window.scrollY;
   root.replaceChildren(ranges, weight,
     card({
-      title: 'Calories eaten', unit: 'cal', color: 'blue', big: eaten === null ? '—' : `${whole(eaten)} a day`, small: `${logged.length} of ${past.length} days logged`,
+      title: 'Calories eaten', extra: eatenHere.length ? [where('kcal')] : [], unit: 'cal', color: 'blue', big: eaten === null ? '—' : `${whole(eaten)} a day`, small: `${logged.length} of ${past.length} days logged`,
       points: show(table, (r) => (r.logged ? r.sum.kcal ?? null : null)).map((p) => ({ ...p, partial: p.rows.some((r) => r.partial.has('kcal')) })),
       ref: goal ? { name: 'Average target', value: goal } : null, empty: 'Nothing logged in this range yet.',
     }),
@@ -150,10 +153,10 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
     card({
       title: 'Eaten minus burned', unit: 'cal', color: (v) => (v > 0 ? 'orange' : 'blue'),
       big: gap === null ? '—' : `${whole(Math.abs(gap))} ${gap <= 0 ? 'under' : 'over'} a day`, small: gap === null ? '' : `about ${d.round(Math.abs(gap) / 500)} lb a week ${gap <= 0 ? 'lost' : 'gained'} if the tracker is right`,
-      points: show(table, balance), empty: state.profile ? 'This needs a finished day with both food and Google Health activity.' : 'Finish About you in More to see this.',
+      points: show(table, balance), empty: state.profile ? 'This needs a finished day with both food and Google Health activity.' : 'Finish About you in Targets to see this.',
     }),
     card({
-      title: 'Nutrients', top: [choose], unit, color: 'blue', big: average === null ? '—' : `${whole(average)} ${unit} a day`, small: title,
+      title: 'Nutrients', top: [choose], extra: eatenHere.length ? [where(nutrient)] : [], unit, color: 'blue', big: average === null ? '—' : `${whole(average)} ${unit} a day`, small: title,
       points: show(table, amount).map((p) => ({ ...p, partial: unsure(p) })), ref: aim ? { name: nutrient === 'sodium' ? 'Limit' : 'Target', value: aim } : null, empty: `No ${title.toLowerCase()} recorded in this range.`,
     }),
     el('p', { className: 'small', textContent: `Averages leave out today, since it isn’t finished.${weekly ? ' At 90 days, each column is one week’s daily average.' : ''}` }));

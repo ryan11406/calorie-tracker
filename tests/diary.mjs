@@ -168,7 +168,7 @@ test('chains match however the brand is written', () => {
 test('one ranking mixes every source by how well it fits', () => {
   const order = (q, list) => [...list].sort((a, b) => d.relevance(q, b) - d.relevance(q, a)).map((x) => [x.brand, x.name].filter(Boolean).join(' '));
   assert.deepEqual(order('chicken breast', [{ name: 'Chicken breast, stewed, skin eaten' }, { name: 'Chicken Breast' }, { name: 'Chicken Breast', brand: 'Valbest' }, { name: 'Skinless Chicken Breast' }]),
-    ['Chicken Breast', 'Skinless Chicken Breast', 'Valbest Chicken Breast', 'Chicken breast, stewed, skin eaten']);
+    ['Chicken Breast', 'Valbest Chicken Breast', 'Chicken breast, stewed, skin eaten', 'Skinless Chicken Breast']);
   assert.deepEqual(order('chipotle chicken', [{ name: 'Cheese', brand: 'Chipotle Mexican Grill' }, { name: 'Chicken Breast' }, { name: 'Chicken', brand: 'Chipotle Mexican Grill' }, { name: 'Chicken Burrito', brand: 'Chipotle Mexican Grill' }]).slice(0, 2),
     ['Chipotle Mexican Grill Chicken', 'Chipotle Mexican Grill Chicken Burrito']);
 });
@@ -211,4 +211,28 @@ test('a search result alone can still be logged', () => {
   assert.deepEqual(f.nutrients, { kcal: 197, protein: 29.8, carbs: 0, fat: 7.79 });
   assert.equal(Math.round(d.entryNutrients(d.makeEntry(f, d.gramUnit(f), 202, 'x', 'Lunch')).kcal), 394);
   assert.deepEqual(d.fromSearch({ food_id: '2', food_name: 'Taco', food_description: 'Per 1 taco - Calories: 170kcal | Fat: 9.00g' }).servings, [{ label: '1 taco', factor: 1 }]);
+});
+
+test('usual foods follow the meal, and fade with time', () => {
+  const at = (id, date, meal, n, qty = 1) => ({ ...entry(food({ kcal: 1 }, undefined, id), qty, { date, meal, at: n }) });
+  const list = [at('eggs', '2026-12-18', 'Breakfast', 1, 3), at('eggs', '2026-12-19', 'Breakfast', 2, 2), at('eggs', '2026-12-20', 'Dinner', 5, 9), at('steak', '2026-12-20', 'Dinner', 4), at('old', '2026-09-20', 'Breakfast', 0)];
+  assert.deepEqual(d.usual(list, 'Breakfast', '2026-12-21').map((e) => [e.food.id, e.qty]).slice(0, 2), [['eggs', 2], ['steak', 1]]);
+  assert.equal(d.usual(list, 'Breakfast', '2026-12-21').at(-1).food.id, 'old');
+  assert.equal(d.usual([entry(d.quickFood({ kcal: 300 }))], 'Lunch', '2026-12-21').length, 0);
+});
+
+test('contributors add up repeats and name what is unknown', () => {
+  const soup = food({ kcal: 100, sodium: 800 }, undefined, 'soup');
+  const c = d.contributors([entry(soup), entry(soup, 2), entry(food({ kcal: 50, sodium: 100 }, undefined, 'x')), entry({ ...food({ kcal: 5 }, undefined, 'y'), name: 'Mystery' })], 'sodium');
+  assert.deepEqual(c.rows.map((r) => [r.amount, r.times]), [[2400, 2], [100, 1]]);
+  assert.equal(c.total, 2500);
+  assert.deepEqual(c.unlisted, ['Mystery']);
+});
+
+test('plain versions win over special ones', () => {
+  const best = (q) => d.search(generic, q).map((f) => ({ f, s: d.relevance(q, { name: f.name }) })).sort((a, b) => b.s - a.s)[0].f;
+  const per100 = (q) => best(q).nutrients.kcal;
+  assert.ok(per100('white rice') > 120 && per100('white rice') < 140, best('white rice').name);
+  assert.ok(per100('brown rice') > 105 && per100('brown rice') < 130, best('brown rice').name);
+  for (const [q, name] of [['milk', /^Milk/], ['steak', /^Beef, steak|^Steak, /], ['coffee', /^Coffee, brewed/], ['salmon', /^Fish, salmon/], ['mashed potatoes', /^Potato, mashed/], ['strawberry', /^Strawberries/], ['tomatoes', /^Tomato/], ['cookies', /cookie/i], ['pizza', /^Pizza/]]) assert.match(best(q).name, name, q);
 });

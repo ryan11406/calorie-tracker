@@ -135,6 +135,7 @@ export function amountText(e) {
   if (e.food.waiting) return `${round(e.qty)} ${/^(g|oz)$/.test(e.serving) ? e.serving : '×'}, needs a connection`;
   const { label } = e.food.servings[e.unit];
   if (/^(g|oz|fl oz)$/.test(label)) return `${round(e.qty)} ${label}`;
+  if (label === 'serving') return `${round(e.qty)} serving${e.qty === 1 ? '' : 's'}`;
   return e.qty === 1 ? label : `${Math.round(e.qty * 100) / 100} × ${label}`;
 }
 
@@ -154,10 +155,46 @@ export function totals(entries) {
 }
 
 // Latest use of each food, newest first, so a repeat is one tap.
+const countsAsFood = (e) => e.meal !== 'Water' && e.food.name !== 'Quick add';
 export function recents(entries, limit = 30) {
   const seen = new Map();
-  for (const e of [...entries].sort((a, b) => b.at - a.at)) if (e.meal !== 'Water' && !seen.has(e.food.id)) seen.set(e.food.id, e);
+  for (const e of [...entries].sort((a, b) => b.at - a.at)) if (countsAsFood(e) && !seen.has(e.food.id)) seen.set(e.food.id, e);
   return [...seen.values()].slice(0, limit);
+}
+
+// What you usually have at this meal. Each past use counts, fading by half every two weeks,
+// and uses at the same meal count three times as much.
+export function usual(entries, meal, today, limit = 30) {
+  const score = new Map();
+  for (const e of entries) {
+    const age = (Date.parse(today) - Date.parse(e.date)) / 86400000;
+    if (countsAsFood(e) && age >= 0 && age < 120) score.set(e.food.id, (score.get(e.food.id) || 0) + (e.meal === meal ? 3 : 1) * 0.5 ** (age / 14));
+  }
+  const latest = recents(entries, Infinity);
+  // The amount offered is the last one used at this meal, if there is one.
+  const atMeal = new Map(recents(entries.filter((e) => e.meal === meal), Infinity).map((e) => [e.food.id, e]));
+  return latest.map((e) => atMeal.get(e.food.id) || e).sort((a, b) => (score.get(b.food.id) || 0) - (score.get(a.food.id) || 0)).slice(0, limit);
+}
+
+// Which foods a nutrient came from, biggest first, plus foods that don't list it.
+export function contributors(entries, key) {
+  const by = new Map();
+  const unlisted = new Set();
+  for (const e of entries) {
+    if (e.meal === 'Water' && key !== 'water') continue;
+    const amount = entryNutrients(e)[key];
+    if (amount === undefined) { if (key !== 'water') unlisted.add(e.food.name); continue; }
+    const row = by.get(e.food.id) || { name: e.food.name, amount: 0, times: 0 };
+    row.amount += amount;
+    row.times += 1;
+    by.set(e.food.id, row);
+  }
+  const rows = [...by.values()].filter((r) => r.amount > 0).sort((a, b) => b.amount - a.amount);
+  return { rows, total: rows.reduce((t, r) => t + r.amount, 0), unlisted: [...unlisted] };
+}
+
+export function quickFood(nutrients, name) {
+  return { id: 'quick-' + crypto.randomUUID(), name: name || 'Quick add', source: 'Quick add', nutrients: clean(nutrients), servings: [{ label: 'serving', factor: 1 }] };
 }
 
 export const copyEntries = (entries, date, meal) => entries.map((e, i) => ({ ...e, id: crypto.randomUUID(), at: Date.now() + i, date, meal: meal || e.meal }));
@@ -174,14 +211,20 @@ export function recipeFood(id, name, items, portions, cookedGrams) {
   return withGrams({ id, name, source: 'My recipe', nutrients, servings: [{ label: 'serving', factor: 1 }] }, total / portions);
 }
 
-const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+// USDA's plain version of a food often ends with one of these.
+const plainName = (name) => name.replace(/ \(general\)$/, '').replace(/,? (unspecified fat( type)?|unspecified as to fat)\b/i, '');
+// One spelling for singular and plural: potatoes, berries, sandwiches.
+const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w).replace(/(?<=..)ie$|(?<=...)i$/, 'y').replace(/(?<=o)e$/, '').replace(/(?<=ch|sh|x)e$/, '');
+// "Steak sauce" is a sauce and "Beef, steak" is a steak: each part of a name is about its last word.
+const isAbout = (name, word) => plainName(name).toLowerCase().split(',').some((part) => stem(part.split(/ (?:with|and|or|in|on|for|from|made)\b/)[0].trim().split(/[^a-z0-9%]+/).filter(Boolean).at(-1) || '').startsWith(word));
+const ODD = /^(skin|feet|foot|neck|back|tail|liver|heart|gizzard|meatless|bacon)$/;
 export function search(foods, query, limit = 30) {
   const split = (text) => text.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
   const words = split(query);
   if (!words.length) return [];
   const hits = [];
   for (const food of foods) {
-    const parts = split(food.name.replace(' (general)', ''));
+    const parts = split(plainName(food.name));
     let score = 0;
     for (const w of words) {
       const exact = parts.indexOf(w);
@@ -194,8 +237,9 @@ export function search(foods, query, limit = 30) {
     // "Milk (general)" and "Banana, raw" are what a bare word usually means.
     if (/\(general\)$|, raw$/.test(food.name)) score -= 3;
     if (parts.join(' ') === words.join(' ')) score -= 10;
+    if (!isAbout(food.name, words.at(-1))) score += 5;
     // Odd cuts and imitations shouldn't lead a plain search like "chicken".
-    if (parts.length === 2 && words.length === 1 && /^(skin|feet|foot|neck|back|tail|liver|heart|gizzard|meatless|fat|bacon)$/.test(parts[1])) score += 8;
+    if (parts.length === 2 && words.length === 1 && ODD.test(parts[1])) score += 8;
     hits.push([score + parts.length, food]);
   }
   return hits.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, f]) => f);
@@ -219,7 +263,7 @@ export function chainsLike(query, extra = []) {
 export function relevance(query, { name, brand = '', boost = 0 }) {
   const split = (text) => text.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
   const words = split(query);
-  const own = split(name).filter((w) => !['raw', 'general', 'and', 'with', 'or', 'the', 'of'].includes(w));
+  const own = split(plainName(name)).filter((w) => !['raw', 'cooked', 'brewed', 'and', 'with', 'or', 'the', 'of'].includes(w));
   const maker = split(brand);
   const fit = (list, w) => (list.includes(w) ? 1 : list.some((x) => x.startsWith(w)) ? 0.8 : 0);
   let matched = 0;
@@ -232,9 +276,9 @@ export function relevance(query, { name, brand = '', boost = 0 }) {
   }
   const extra = own.filter((x) => !words.some((w) => x.startsWith(w))).length;
   const cover = words.length ? matched / words.length : 0;
-  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) - (maker.length && !makerHit ? 0.4 : 0) + boost;
+  return cover * 3 - Math.min(extra, 6) * 0.15 + (extra === 0 && cover > 0.99 && (makerHit || !maker.length) ? 0.4 : 0) + (own[0]?.startsWith(words[0]) ? 0.1 : 0) + (cover > 0.99 && split(name.split(/,| \(/)[0]).join(' ') === words.join(' ') ? 0.25 : 0) - (own.some((x) => ODD.test(x) && !words.includes(x)) ? 0.4 : 0) - (maker.length && !makerHit ? 0.4 : 0) - (words.length && !fit(maker, words.at(-1)) && !isAbout(name, words.at(-1)) ? 0.35 : 0) + boost;
 }
-export const covers = (query, food) => relevance(query, { ...food, boost: 0 }) > 1.9;
+export const covers = (query, food) => relevance(query, { ...food, boost: 0 }) > 1.55;
 
 export const ACTIVITY = [[0.2, 'Sedentary: desk job (+20%)'], [0.375, 'Lightly active: exercise 1–3 days (+37.5%)'], [0.5, 'Moderately active: on your feet, or 3–5 days (+50%)'], [0.9, 'Very active: physical job or hard training (+90%)'], [0, 'None: only what the tracker measures']];
 export const RATES = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];

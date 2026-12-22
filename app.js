@@ -134,8 +134,9 @@ $('meal').onchange = (e) => {
   task('photo', null, async () => {
     const image = await shrink(file);
     const data = await api('/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
-    const foods = (data.foods || []).map((f) => `${f.name}: about ${Math.round(f.grams)} g (${Math.round(f.confidence * 100)}% sure)${f.hidden?.length ? `. Possibly hidden: ${f.hidden.join(', ')}` : ''}`);
-    show('photo', foods.length ? [list(foods), el('div', data.question || ''), el('div', 'Estimate only. Calories come from food databases in Phase 3.')] : 'No food found in that photo.', 'ok');
+    show('photo', 'Matching foods…');
+    const count = await ui.fromPhoto(data);
+    show('photo', count ? 'On your plate. Check the amounts, then log it.' : 'No food found in that photo.', 'ok');
   });
 };
 

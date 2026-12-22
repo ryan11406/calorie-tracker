@@ -50,7 +50,7 @@
     <button data-tool="new" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5l3 3L9 18z"/></svg>My own</button>
   </div>
   <section id="tool-restaurant" hidden></section>
-  <section id="tool-new" hidden><h2>Make your own</h2><div class="row"><button id="new-food">New food</button><button id="new-recipe" class="quiet">New recipe</button></div></section>
+  <section id="tool-new" hidden><h2>Add your own</h2><div class="row"><button id="quick-add">Quick add</button><button id="new-food" class="quiet">New food</button><button id="new-recipe" class="quiet">New recipe</button></div></section>
   <section id="tool-barcode" hidden>
     <h2>Barcode <span id="dot-barcode" class="dot"></span></h2>
     <div id="camera"></div>
@@ -60,23 +60,24 @@
     <div id="out-barcode" class="out" aria-live="polite"></div>
   </section>
   <section id="tool-photo" hidden>
-    <h2>Food photo (preview) <span id="dot-photo" class="dot"></span></h2>
+    <h2>Food photo <span id="dot-photo" class="dot"></span></h2>
     <p class="small">The photo goes to Google's free Gemini tier. People at Google may review it, so keep faces and papers out.</p>
     <label class="button">Take or choose a photo<input id="meal" type="file" accept="image/*" hidden></label>
     <div id="out-photo" class="out" aria-live="polite"></div>
   </section>
   <section>
-    <div id="tabs" class="chips" role="group" aria-label="List"><button class="chip" data-tab="recent">Recent</button><button class="chip" data-tab="favorites">Favorites</button><button class="chip" data-tab="meals">Meals</button><button class="chip" data-tab="mine">My foods</button></div>
+    <div id="tabs" class="chips" role="group" aria-label="List"><button class="chip" data-tab="usual">Usual</button><button class="chip" data-tab="yesterday">Yesterday</button><button class="chip" data-tab="favorites">Favorites</button><button class="chip" data-tab="meals">Meals</button><button class="chip" data-tab="mine">My foods</button></div>
     <div id="results"></div>
   </section>
   </div>
 
+  <div id="view-targets" hidden>
+  <h1>Targets</h1>
+  <section><div id="profile"></div></section>
+  </div>
+
   <div id="view-more" hidden>
   <h1>More</h1>
-  <section>
-    <h2>Targets</h2>
-    <div id="profile"></div>
-  </section>
   <section>
     <h2>Backup</h2>
     <p id="backup-state" class="small"></p>
@@ -107,15 +108,17 @@
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 12 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 13 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav>
   <button id="nav-today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/></svg>Today</button>
   <button id="nav-metrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/></svg>Metrics</button>
   <button id="nav-add" aria-label="Add food">+</button>
+  <button id="nav-targets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20.5V4.5c4-2 7 2 12 0v9c-5 2-8-2-12 0"/></svg>Targets</button>
   <button id="nav-more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>More</button>
 </nav>
+<div id="tray" hidden><button id="tray-open" class="item"></button><button id="tray-log"></button></div>
 <dialog id="sheet"></dialog>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
