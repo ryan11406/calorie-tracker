@@ -1202,6 +1202,10 @@ export async function start(callHelper) {
   $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; drawFinder(); drawTray(); }, 'chip')));
   for (const b of $('tools').children) b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
   watchFinger();
+  // The keyboard's return key puts the keyboard away. Its label says so.
+  const typing = (node) => node.matches?.('input:not([type=checkbox], [type=date], [type=file])');
+  addEventListener('focusin', (e) => { if (typing(e.target)) e.target.enterKeyHint = e.target.type === 'search' ? 'search' : 'done'; });
+  addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && typing(e.target)) { e.preventDefault(); e.target.blur(); } });
   $('find').oninput = async () => {
     await still();
     // Nothing new was typed, so leave the list alone.
