@@ -1,9 +1,9 @@
 // Keeps the app on the phone so it opens with no signal.
 // Change this number whenever any app file changes.
-const VERSION = 'calorie-app-25';
+const VERSION = 'calorie-app-26';
 // Pinned third-party files, kept across app updates.
 const LIB = 'calorie-app-lib';
-const FILES = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'food.js', 'store.js', 'diary.js', 'ui.js', 'backup.js', 'metrics.js', 'scanner.js', 'data/generic.json', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'food.js', 'store.js', 'diary.js', 'recipe.js', 'ui.js', 'backup.js', 'metrics.js', 'scanner.js', 'data/generic.json', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('calorie-app-') && k !== VERSION && k !== LIB).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

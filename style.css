@@ -223,3 +223,4 @@ dialog select { text-overflow:ellipsis; }
 .ing [aria-pressed=true] { color:var(--kcal); }
 .bad { color:var(--bad); }
 @media (max-width:360px) { .ing .row { flex-wrap:wrap; } .ing .row > span { flex:0 1 auto; } }
+.hint { margin:0 0 12px; padding:10px 14px; border-left:3px solid var(--kcal); border-radius:8px; background:var(--raise); font-size:.9rem; }

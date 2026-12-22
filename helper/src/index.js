@@ -84,15 +84,25 @@ async function photo(request, env) {
   });
 }
 
-async function gemini(env, parts, responseSchema, say, thinkingLevel) {
+const sleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+async function gemini(env, parts, responseSchema, say, { thinkingLevel, budget = 75000 } = {}) {
   const body = JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', responseSchema, ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}) } });
-  const ask = (model) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(60000),
+  const ask = (model, limit) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body, signal: AbortSignal.timeout(limit),
   }).catch(() => new Response('{}', { status: 503 }));
-  let res = await ask(env.GEMINI_MODEL);
-  // An overloaded or very slow model gets one try on the lighter free one.
-  if ((res.status === 500 || res.status === 503) && env.GEMINI_BACKUP_MODEL) res = await ask(env.GEMINI_BACKUP_MODEL);
-  if (res.status === 503) throw new Problem(503, say.busy);
+  // Busy or slow models: switch between the two free ones, waiting a little longer each round, until time is up.
+  const models = [env.GEMINI_MODEL, env.GEMINI_BACKUP_MODEL].filter(Boolean);
+  const start = Date.now();
+  let res;
+  for (let i = 0; i < 4; i++) {
+    if (i >= models.length) await sleep(1200 * i);
+    const left = budget - (Date.now() - start);
+    if (i && left < 6000) break;
+    res = await ask(models[i % models.length], Math.min(left, budget * 0.6));
+    // Each model has its own free allowance, so a used-up one is worth one try on the other.
+    if (res.status === 429 ? i >= models.length - 1 : ![500, 502, 503, 504].includes(res.status)) break;
+  }
+  if (res.status >= 500) throw new Problem(503, say.busy);
   if (res.status === 429) throw new Problem(429, say.used);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Problem(502, `Gemini error ${res.status}: ${String(data.error?.message || '').slice(0, 200)}`);
@@ -202,8 +212,11 @@ function fromData(html) {
     try { r = findRecipe(JSON.parse(json)); } catch { continue; }
     if (!r) continue;
     const kcal = Number(/[\d.]+/.exec(String(r.nutrition?.calories ?? ''))?.[0]);
+    const lines = [r.recipeIngredient].flat().map(plainText).filter(Boolean).slice(0, 80);
+    const method = [r.recipeInstructions].flat(9).flatMap((x) => steps(x).split('\n')).map(plainText).filter(Boolean).join('\n').slice(0, 12000);
     return {
-      text: [`Title: ${plainText(r.name)}`, `Makes: ${plainText([r.recipeYield].flat().join(', '))}`, 'Ingredients:', ...[r.recipeIngredient].flat().map(plainText), 'Steps:', plainText(steps(r.recipeInstructions))].join('\n').slice(0, 20000),
+      parts: { title: plainText(r.name), makes: plainText([r.recipeYield].flat().join(', ')), lines, steps: method },
+      text: [`Title: ${plainText(r.name)}`, `Makes: ${plainText([r.recipeYield].flat().join(', '))}`, 'Ingredients:', ...lines, 'Steps:', method].join('\n').slice(0, 20000),
       siteKcal: kcal > 0 && kcal < 5000 ? kcal : null,
     };
   }
@@ -233,11 +246,18 @@ async function recipe(request, env) {
   if (typeof url !== 'string' && typeof text !== 'string') throw new Problem(400, 'Send a link or the recipe’s text.');
   const page = url ? recipeText(await readPage(url.slice(0, 2000))) : { text: text.slice(0, 20000), siteKcal: null };
   if (page.text.length < 20) throw new Problem(422, url ? `Couldn’t find a recipe on that page. ${PASTE}` : 'That’s too short to be a recipe.');
-  const got = await gemini(env, [{ text: `${RECIPE_PROMPT}\n\n--- RECIPE ---\n${page.text}` }], RECIPE_SCHEMA, {
-    busy: 'Google’s models are busy. Try again in a few minutes.',
-    used: 'Google’s free limit is used up for now. Try again later.',
-    empty: 'Couldn’t make sense of that recipe. Try pasting just the ingredients and steps.',
-  }, 'LOW');
+  let got;
+  try {
+    got = await gemini(env, [{ text: `${RECIPE_PROMPT}\n\n--- RECIPE ---\n${page.text}` }], RECIPE_SCHEMA, {
+      busy: 'Google’s models are busy. Try again in a few minutes.',
+      used: 'Google’s free limit is used up for now. Try again later.',
+      empty: 'Couldn’t make sense of that recipe. Try pasting just the ingredients and steps.',
+    }, { thinkingLevel: 'LOW', budget: 40000 });
+  } catch (e) {
+    // The app can read a tidy ingredient list by itself, so hand it over rather than fail.
+    if (page.parts?.lines.length) return { plain: page.parts, siteKcal: page.siteKcal };
+    throw e;
+  }
   if (!got.ingredients?.length) throw new Problem(422, url ? `Couldn’t find a recipe on that page. ${PASTE}` : 'Couldn’t find a recipe in that text.');
   return { ...got, siteKcal: page.siteKcal };
 }

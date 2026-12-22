@@ -280,7 +280,7 @@ export function matchIngredient(foods, names) {
     let best = null;
     for (const food of foods) {
       // Mixed dishes such as "Fish, tofu, and vegetables" are never an ingredient.
-      if (/, and /.test(food.name)) continue;
+      if (/, and /.test(food.name) || (/ with /.test(food.name) && !/ with /i.test(name))) continue;
       const parts = split(plainName(food.name));
       if (!key.every((w) => parts.includes(w))) continue;
       // What the food mainly is must be what was asked for: "flour" is not "Tortilla, flour".

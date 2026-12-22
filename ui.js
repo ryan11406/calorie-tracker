@@ -1,5 +1,6 @@
 // The diary screens: today, adding food, targets and backup.
 import * as store from './store.js';
+import { readRecipe, splitText } from './recipe.js';
 import * as d from './diary.js';
 import { localDate } from './food.js';
 import * as metrics from './metrics.js';
@@ -984,9 +985,24 @@ function importRecipe() {
     out.textContent = 'Reading the recipe. This can take up to a minute, so keep the app open…';
     try {
       const link = /^\S+$/.test(text) && /^(https?:\/\/|www\.)/i.test(text) ? text.replace(/^www\./i, 'https://www.') : null;
-      const got = await api('/recipe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(link ? { url: link } : { text }) });
+      const pool = [...state.foods.filter((f) => !d.isRemote(f) && !f.recipe), ...await genericFoods()];
+      let got;
+      try {
+        got = await api('/recipe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(link ? { url: link } : { text }) });
+      } catch (e) {
+        // Pasted text can be read on the phone, even with no connection.
+        const plain = link ? null : splitText(text);
+        if (!plain?.lines.length) throw e;
+        got = { plain };
+      }
       if (!out.isConnected) return;
-      const pool = [...state.foods.filter((f) => !d.isRemote(f)), ...await genericFoods()];
+      const base = { ...blankRecipe(), url: link || undefined, siteKcal: got.siteKcal || undefined, fresh: true };
+      if (got.plain) {
+        const r = readRecipe(pool, got.plain);
+        const items = r.items.map(({ food, name, ...i }) => (food ? { ...inGrams(food, 1), ...(d.gramUnit(food) >= 0 ? { qty: i.grams } : {}), line: i.line, marinade: i.marinade, rough: i.rough } : { name, grams: i.grams, line: i.line, marinade: i.marinade }));
+        recipeSheet({ ...base, name: r.title, portions: r.servings, items, meat: r.meat || undefined, mode: r.marinadeUsed === 'all' ? 'all' : 'drained', plain: true });
+        return;
+      }
       const items = (got.ingredients || []).slice(0, 60).map((i) => {
         const names = [i.names || []].flat().map(String).filter(Boolean);
         const food = d.matchIngredient(pool, names);
@@ -994,11 +1010,11 @@ function importRecipe() {
         return food ? { ...inGrams(food, i.grams), ...rest } : { name: names.at(-1) || rest.line, grams: i.grams, ...rest };
       });
       const soaked = (got.ingredients || []).filter((i) => i.soaked).reduce((t, i) => t + (Number(i.raw) || 0), 0);
-      recipeSheet({ ...blankRecipe(), name: String(got.title || 'Imported recipe'), portions: got.servings > 0 ? Math.round(got.servings) : 4, items, meat: soaked ? Math.round(soaked) : undefined, mode: got.marinadeUsed === 'all' ? 'all' : 'drained', url: link || undefined, siteKcal: got.siteKcal || undefined, fresh: true });
+      recipeSheet({ ...base, name: String(got.title || 'Imported recipe'), portions: got.servings > 0 ? Math.round(got.servings) : 4, items, meat: soaked ? Math.round(soaked) : undefined, mode: got.marinadeUsed === 'all' ? 'all' : 'drained' });
     } catch (e) { out.textContent = e.message; } finally { go.disabled = false; }
   }, '');
   sheet('Import a recipe', el('label', {}, 'Recipe link or text', box), go, out,
-    el('p', { className: 'small', textContent: 'The text goes to Google’s free Gemini to sort the ingredients. Calories come from the food database, never from Gemini.' }));
+    el('p', { className: 'small', textContent: 'The text goes to Google’s free Gemini to sort the ingredients. If it’s busy, the app reads the recipe itself. Calories always come from the food database.' }));
 }
 
 function recipeSheet(r) {
@@ -1033,8 +1049,8 @@ function recipeSheet(r) {
     soak.setAttribute('aria-pressed', String(!!i.marinade));
     const qty = number(i.food ? i.qty : i.grams);
     qty.setAttribute('aria-label', `Amount of ${i.food?.name || i.name}`);
-    qty.oninput = () => { if (i.food) i.qty = num(qty) || 0; else i.grams = num(qty); draw(); };
-    return el('div', { className: 'ing' }, el('div', {}, el('span', i.food?.name || i.name), el('span', { className: 'small', textContent: i.food ? i.line || '' : `No match yet, so not counted${i.line ? ` · ${i.line}` : ''}` })),
+    qty.oninput = () => { if (i.food) i.qty = num(qty) || 0; else i.grams = num(qty); i.rough = false; draw(); };
+    return el('div', { className: 'ing' }, el('div', {}, el('span', i.food?.name || i.name), el('span', { className: 'small', textContent: i.food ? `${i.rough ? (i.qty > 0 ? 'Rough weight, please check · ' : 'No weight given, so not counted · ') : ''}${i.line || ''}` : `No match yet, so not counted${i.line ? ` · ${i.line}` : ''}` })),
       el('div', { className: 'row' }, qty, el('span', { className: 'small', textContent: i.food ? i.food.servings[i.unit].label : 'g' }), soak, swap, drop));
   };
   const plainOnes = r.items.filter((i) => !i.marinade);
@@ -1042,7 +1058,7 @@ function recipeSheet(r) {
   const mode = select([['drained', 'Drained, leftovers thrown out'], ['all', 'Cooked into the dish or served']], r.mode);
   mode.onchange = () => { r.mode = mode.value; again(); };
   const error = el('p', { className: 'small bad' });
-  sheet(r.fresh ? 'Check this recipe' : 'Recipe', field('Name', name), totals,
+  sheet(r.fresh ? 'Check this recipe' : 'Recipe', r.plain ? el('p', { className: 'hint', textContent: 'Google was unavailable, so the app read this one by itself. Check each line, and that the right ones are marked Marinade.' }) : null, field('Name', name), totals,
     el('div', { className: 'pair' }, field('Servings it makes', bind('portions', r.portions)), field('Finished weight, g', bind('cooked', r.cooked))),
     el('p', { className: 'small', textContent: `${r.fresh ? 'The weights are estimates, so check the big ones. ' : ''}Weigh the finished dish if you can. Left blank, it adds up the ingredients.` }),
     el('h3', 'Ingredients'), plainOnes.map(line),
@@ -1051,7 +1067,7 @@ function recipeSheet(r) {
       r.mode === 'all' ? null : el('div', { className: 'pair' }, field('Raw meat weight, g', bind('meat', r.meat)), field('Leftover marinade, g', bind('leftover', r.leftover))), kept] : null,
     error, button('Save recipe', async () => {
       if (!r.name.trim() || !(r.portions > 0) || !r.items.some((i) => i.food && i.qty > 0)) { error.textContent = 'It needs a name, servings and at least one ingredient with an amount.'; return; }
-      const { fresh, ...keepers } = r;
+      const { fresh, plain, ...keepers } = r;
       const old = state.foods.find((f) => f.id === r.id);
       const food = { ...build(), favorite: old?.favorite, recipe: { ...keepers, name: r.name.trim() } };
       await put('foods', food);

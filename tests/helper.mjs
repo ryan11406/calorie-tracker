@@ -254,3 +254,18 @@ test('a long page in many pieces is read cheaply, and only as far as needed', as
   assert.equal(end.r.data.siteKcal, 431);
   console.log(`# whole-page read: ${end.ms.toFixed(1)} ms for ${(end.size / 1e6).toFixed(1)} MB in ${Math.ceil(end.size / 8192)} pieces`);
 });
+
+test('when the models are busy, a tidy recipe is handed to the app instead of failing', async () => {
+  const real = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (u) => { if (String(u).includes('generativelanguage')) { asked.push(/models\/([^:]+)/.exec(u)[1]); return new Response('{}', { status: 429 }); } return html(PAGE); };
+  try {
+    const env = makeEnv({ GEMINI_API_KEY: 'k', GEMINI_MODEL: 'main', GEMINI_BACKUP_MODEL: 'backup' });
+    const res = await call(env, '/recipe', { method: 'POST', body: JSON.stringify({ url: 'https://a.example.com/x' }) });
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.deepEqual(asked, ['main', 'backup']);
+    assert.deepEqual(data.plain, { title: 'Test & chicken', makes: '4, 4 servings', lines: ['2 lb chicken thighs', '½ cup soy sauce'], steps: 'Marinate overnight .' });
+    assert.equal((await call(env, '/recipe', { method: 'POST', body: JSON.stringify({ text: 'Ingredients: one egg and toast' }) })).status, 429);
+  } finally { globalThis.fetch = real; }
+});

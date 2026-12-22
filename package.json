@@ -1,1 +1,1 @@
-{ "name": "calorie-tracker", "private": true, "type": "module", "scripts": { "test": "node --test tests/helper.mjs tests/app.mjs tests/diary.mjs" } }
+{ "name": "calorie-tracker", "private": true, "type": "module", "scripts": { "test": "node --test tests/helper.mjs tests/app.mjs tests/diary.mjs tests/recipe.mjs" } }
