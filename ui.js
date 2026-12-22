@@ -163,13 +163,13 @@ function hero(sum, partial, t) {
     el('div', { className: 'plate' }, plate(sum, t.kcal), el('div', { className: 'count' },
       el('strong', left === null ? whole(eaten) : whole(Math.abs(left))),
       el('span', left === null ? 'eaten' : left < 0 ? 'over' : 'left'))),
-    el('button', { type: 'button', className: 'eaten', onclick: () => sources('kcal', dayEntries()), textContent: t.kcal ? `${about}${whole(eaten)} eaten of ${whole(t.kcal)}` : `${about}${whole(eaten)} calories today` }),
+    el('button', { type: 'button', className: 'eaten', onclick: () => sources('kcal', dayEntries()), textContent: t.kcal ? `${about}${whole(eaten)} eaten of ${whole(t.kcal)}` : `${about}${whole(eaten)} calories logged` }),
     el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('button', { type: 'button', className: 'stat', onclick: () => sources(k, dayEntries()) },
       el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])}${t[k] ? ` / ${Math.round(t[k])}` : ''} g`), bar(k, sum[k], t[k])))),
     el('details', {}, el('summary', 'All nutrients'), el('div', { className: 'grid' }, d.NUTRIENTS.filter(([k]) => !['kcal', 'protein', 'carbs', 'fat', 'water'].includes(k)).map(([k, label, unit]) => el('button', { type: 'button', className: 'stat', onclick: () => sources(k, dayEntries()) },
       el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])}${t[k] ? ` / ${Math.round(t[k])}` : ''} ${unit}`), t[k] ? bar('other', sum[k], t[k]) : null))),
     partial.size ? el('p', { className: 'small', textContent: '≥ means some food didn’t list that nutrient, so the real total is higher.' }) : null),
-    t.kcal ? null : button('Set your targets', () => showTab('targets'), ''),
+    t.kcal ? null : button('Set your targets', () => showTab('more'), ''),
   ].filter(Boolean);
 }
 
@@ -183,7 +183,7 @@ function drawBurn() {
   const head = el('div', { className: 'pair' });
   const refresh = button('Sync', () => sync(true), 'quiet');
   if (!p) {
-    head.append(el('h2', {}, 'Burned', el('span', { className: 'small', textContent: burn?.active == null ? 'Add your goal weight to see this' : `${whole(burn.active)} active cal · ${whole(burn.steps)} steps` })), button('Set up', () => showTab('targets'), ''));
+    head.append(el('h2', {}, 'Burned', el('span', { className: 'small', textContent: burn?.active == null ? 'Add your goal weight to see this' : `${whole(burn.active)} active cal · ${whole(burn.steps)} steps` })), button('Set up', () => showTab('more'), ''));
     $('burn').replaceChildren(head);
     return;
   }
@@ -236,7 +236,7 @@ export async function sync(asked) {
     if (asked) toast('Synced with Google Health.');
   } catch (e) {
     say(e.message, true);
-    if (asked || e.needsSignIn) toast(e.needsSignIn ? 'Google needs you to sign in again. Go to More, Google Health.' : e.message);
+    if (asked || e.needsSignIn) toast(e.needsSignIn ? 'Google needs you to sign in again. Go to Settings, Google Health.' : e.message);
   } finally { syncing = false; }
 }
 
@@ -425,7 +425,8 @@ async function replaceItem(i, food) {
 
 // Choose a food from every source. Used when a photo match is wrong or missing.
 function pickFood(query, onPick) {
-  const box = el('input', { type: 'search', value: query });
+  const box = el('input', { type: 'search', value: query, spellcheck: false, autocomplete: 'off' });
+  box.setAttribute('autocorrect', 'off');
   const list = el('div');
   let turn = 0;
   const choose = async (food) => { const full = await ready(food); if (!full) return; await onPick(full); openTray(); };
@@ -434,12 +435,14 @@ function pickFood(query, onPick) {
     const run = ++turn;
     const q = box.value.trim();
     const near = d.search([...state.foods, ...await genericFoods()], q, 8).map((f) => line(f, `${perServing(f)} · ${f.source}`));
+    await still();
     if (run !== turn) return;
     list.replaceChildren(...near, say('Searching more…'));
     await pause(400);
     if (run !== turn || q.length < 3) return;
     try {
       const more = (await online(q)).slice(0, 12).map((f) => { const food = d.fromSearch(f); lastResults.set(food.id, f); return line({ ...food, typed: q }, `${perServing(food)} · fatsecret`); });
+      await still();
       if (run === turn) list.replaceChildren(...near, ...more, credit());
     } catch (e) { if (run === turn) list.replaceChildren(...near, say(e.message)); }
   };
@@ -691,6 +694,20 @@ function settle(out) {
   setTimeout(() => out.classList.remove('settling'), 350);
 }
 
+// While a finger is on the list it must not be redrawn: the row under it would vanish and the tap
+// would be lost. iOS makes this common, because a tap also commits a pending autocorrection.
+let finger = 0;
+async function still() { while (finger) await pause(40); }
+function watchFinger() {
+  let timer;
+  const lift = (wait) => { clearTimeout(timer); timer = setTimeout(() => { finger = 0; }, wait); };
+  addEventListener('pointerdown', (e) => { if (e.target.closest?.('#results, #sheet')) { clearTimeout(timer); finger = 1; } });
+  // The click follows the lift, so wait for it.
+  addEventListener('pointerup', () => lift(400));
+  addEventListener('pointercancel', () => lift(0));
+  addEventListener('click', () => lift(0));
+}
+
 // Everything in one list, best match first. Foods on the phone show at once; online ones join in.
 async function searchAll(q, run, out) {
   const mine = d.search(state.foods, q);
@@ -698,6 +715,7 @@ async function searchAll(q, run, out) {
   const past = d.search(d.recents(state.entries).map((e) => e.food), q).filter((f) => !seen.has(f.id));
   past.forEach((f) => seen.add(f.id));
   const usda = d.search(await genericFoods(), q);
+  await still();
   if (run !== finderRun) return;
   const local = [...[...mine, ...past].map((f) => ({ score: d.relevance(q, { name: f.name, boost: 0.6 }), row: () => foodRow(f) })),
     ...usda.map((f) => ({ score: d.relevance(q, { name: f.name, boost: 0.2 }), row: () => foodRow(f) }))];
@@ -705,7 +723,7 @@ async function searchAll(q, run, out) {
   const show = (list, ...after) => out.replaceChildren(...number, ...list.sort((x, y) => y.score - x.score).slice(0, 40).map((x) => x.row()), ...after);
   const missing = generic ? [] : [say('The basic food list couldn’t load.')];
   if (q.length < 3 || !(await connected())) {
-    if (run === finderRun) show(local, ...missing, say(q.length < 3 ? '' : 'Connect your helper in More to search restaurants and brands too.'));
+    if (run === finderRun) show(local, ...missing, say(q.length < 3 ? '' : 'Connect your helper in Settings to search restaurants and brands too.'));
     return;
   }
   show(local, ...missing, say('Searching more…'));
@@ -713,9 +731,11 @@ async function searchAll(q, run, out) {
   if (run !== finderRun) return;
   let found;
   try { found = await online(q); } catch (e) {
+    await still();
     if (run === finderRun) show(local, ...missing, say(`Couldn’t search restaurants and brands. ${e.message}`));
     return;
   }
+  await still();
   if (run !== finderRun) return;
   const all = [...local, ...scored(q, found.filter((f) => !seen.has('fs-' + f.food_id))).map(({ score, f }) => ({ score, row: () => remoteRow(f, q) }))];
   show(all, ...missing, ...(all.length ? [] : [say('No matches. Scan its barcode, or tap My own.')]), ...(found.length ? [credit()] : []));
@@ -735,6 +755,7 @@ async function searchRestaurants(q, run, out) {
   if (run !== finderRun) return;
   const near = own.length ? own.slice(0, 4) : ['McDonald\'s', 'Chipotle', 'Subway', 'Taco Bell'];
   const searches = await Promise.allSettled([online(q, { many: true }), ...(menus.length ? [] : near.map((c) => online(`${c} ${q}`)))]);
+  await still();
   if (run !== finderRun) return;
   const good = searches.filter((r) => r.status === 'fulfilled').flatMap((r) => r.value);
   if (!good.length && searches.every((r) => r.status === 'rejected')) { out.replaceChildren(...top, say(searches[0].reason.message)); return; }
@@ -820,9 +841,11 @@ async function pickChain(name) {
 }
 
 let finderRun = 0;
+let drawnQuery = '';
 async function drawFinder() {
   const run = ++finderRun;
   const q = $('find').value.trim();
+  drawnQuery = q;
   const out = $('results');
   for (const b of $('meal-pick').children) b.setAttribute('aria-pressed', String(b.textContent === meal));
   for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
@@ -832,7 +855,7 @@ async function drawFinder() {
     $('tool-restaurant').hidden = !chain && !!q;
     $('results').parentElement.hidden = !chain && !q;
     if (!chain && !q) { out.replaceChildren(); return; }
-    if (!(await connected())) { out.replaceChildren(say('Connect your helper in More to search restaurants.')); return; }
+    if (!(await connected())) { out.replaceChildren(say('Connect your helper in Settings to search restaurants.')); return; }
     try { await (chain ? showMenu(q, run, out) : searchRestaurants(q, run, out)); } catch (e) { if (run === finderRun) out.replaceChildren(say(e.message)); }
     return;
   }
@@ -1142,9 +1165,9 @@ function openTool(name) {
 }
 
 export function showTab(name) {
-  for (const view of ['today', 'metrics', 'add', 'targets', 'more']) {
+  for (const view of ['today', 'metrics', 'add', 'more']) {
     $('view-' + view).hidden = view !== name;
-    $('nav-' + view).setAttribute('aria-current', view === name ? 'page' : 'false');
+    if (view !== 'more') $('nav-' + view).setAttribute('aria-current', view === name ? 'page' : 'false');
   }
   drawTray();
   if (name === 'add') { openTool(null); drawFinder(); }
@@ -1156,7 +1179,8 @@ export async function start(callHelper) {
   api = callHelper;
   await loadDetails();
   await load();
-  for (const view of ['today', 'metrics', 'add', 'targets', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow(); showTab(view); };
+  for (const view of ['today', 'metrics', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow(); showTab(view); };
+  $('metrics-more').onclick = () => showTab('more');
   $('date').onchange = (e) => { if (e.target.value) { date = e.target.value; drawDay(); } };
   $('prev').onclick = () => { date = shift(date, -1); drawDay(); };
   $('next').onclick = () => { date = shift(date, 1); drawDay(); };
@@ -1166,7 +1190,13 @@ export async function start(callHelper) {
   $('water-undo').onclick = undoWater;
   $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; drawFinder(); drawTray(); }, 'chip')));
   for (const b of $('tools').children) b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
-  $('find').oninput = () => drawFinder();
+  watchFinger();
+  $('find').oninput = async () => {
+    await still();
+    // Nothing new was typed, so leave the list alone.
+    if ($('find').value.trim() && $('find').value.trim() === drawnQuery) return;
+    drawFinder();
+  };
   for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; $('find').value = ''; drawFinder(); };
   $('quick-add').onclick = () => quickAdd();
   $('tray-open').onclick = openTray;
@@ -1176,6 +1206,8 @@ export async function start(callHelper) {
   wireBackup();
   drawDay();
   drawTray();
+  addEventListener('error', (e) => { if (e.message) toast(`Something went wrong: ${e.message}`); });
+  addEventListener('unhandledrejection', (e) => toast(`Something went wrong: ${e.reason?.message || e.reason}`));
   await drawProfile();
   await drawBackup();
   // A new day starts a fresh page when the app comes back to the front.

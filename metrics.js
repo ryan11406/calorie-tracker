@@ -153,7 +153,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
     card({
       title: 'Eaten minus burned', unit: 'cal', color: (v) => (v > 0 ? 'orange' : 'blue'),
       big: gap === null ? '—' : `${whole(Math.abs(gap))} ${gap <= 0 ? 'under' : 'over'} a day`, small: gap === null ? '' : `about ${d.round(Math.abs(gap) / 500)} lb a week ${gap <= 0 ? 'lost' : 'gained'} if the tracker is right`,
-      points: show(table, balance), empty: state.profile ? 'This needs a finished day with both food and Google Health activity.' : 'Finish About you in Targets to see this.',
+      points: show(table, balance), empty: state.profile ? 'This needs a finished day with both food and Google Health activity.' : 'Finish About you in Settings to see this.',
     }),
     card({
       title: 'Nutrients', top: [choose], extra: eatenHere.length ? [where(nutrient)] : [], unit, color: 'blue', big: average === null ? '—' : `${whole(average)} ${unit} a day`, small: title,

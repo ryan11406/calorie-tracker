@@ -35,7 +35,9 @@ a { color:var(--link); }
 .dot.bad { background:var(--bad); border-color:var(--bad); }
 video { width:100%; border-radius:14px; margin-bottom:10px; aspect-ratio:4/3; object-fit:cover; background:#000; }
 
-.days { display:flex; justify-content:space-between; align-items:center; }
+.days { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+.days > :first-child { flex:1; min-width:0; }
+.gear svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; display:block; margin:auto; }
 .days label { position:relative; margin:0; color:var(--ink); }
 .days h1 { margin:0; }
 .days input { position:absolute; inset:0; min-height:0; height:100%; margin:0; opacity:0; }
@@ -99,7 +101,7 @@ dialog p .small { display:block; }
 .preview .macros span::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--dot); }
 .protein { --dot:var(--protein); } .carbs { --dot:var(--carbs); } .fat { --dot:var(--fat); }
 
-nav { position:fixed; bottom:0; left:0; right:0; display:grid; grid-template-columns:1fr 1fr 58px 1fr 1fr; justify-items:center; align-items:center; padding:6px 8px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
+nav { position:fixed; bottom:0; left:0; right:0; display:grid; grid-template-columns:1fr 58px 1fr; justify-items:center; align-items:center; padding:6px 8px calc(env(safe-area-inset-bottom) + 4px); background:var(--card); border-top:1px solid var(--line); }
 nav button { width:100%; max-width:7rem; display:grid; justify-items:center; gap:2px; padding:6px 0; font-size:.75rem; background:transparent; color:var(--soft); border-color:transparent; }
 nav svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 nav button[aria-current="page"] { color:var(--ink); }
@@ -159,3 +161,4 @@ dialog .pair + .pair { border-top:1px solid var(--line); }
 dialog .pair > span .small { display:block; }
 dialog .pair > .quiet, dialog .pair > button:not(.item) { flex:none; padding-left:12px; padding-right:12px; }
 dialog .pair > .round { padding:0 !important; }
+@media (max-width:360px) { .days h1 { font-size:1.35rem; } }

@@ -21,7 +21,7 @@
   <p id="install" class="note" hidden>Open this page in Safari, tap Share, then Add to Home Screen. Log food only in the Home Screen app: Safari keeps separate data.</p>
 
   <div id="view-today">
-    <header class="days"><button id="prev" class="round quiet" aria-label="Previous day">‹</button><label><h1 id="day-name">Today</h1><input id="date" type="date" aria-label="Pick a day"></label><button id="next" class="round quiet" aria-label="Next day">›</button></header>
+    <header class="days"><label><h1 id="day-name">Today</h1><input id="date" type="date" aria-label="Pick a day"></label><button id="prev" class="round quiet" aria-label="Previous day">‹</button><button id="next" class="round quiet" aria-label="Next day">›</button><button id="nav-more" class="round quiet gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.500V2.800M12 21.200V18.500M5.500 12H2.800M21.200 12H18.500M7.400 7.400L5.500 5.500M18.500 18.500L16.600 16.600M7.400 16.600L5.500 18.500M18.500 5.500L16.600 7.400"/></svg></button></header>
     <div id="week"></div>
     <section id="summary"></section>
     <section id="burn" class="meal"></section>
@@ -34,7 +34,7 @@
   </div>
 
   <div id="view-metrics" hidden>
-  <h1>Metrics</h1>
+  <header class="days"><h1>Metrics</h1><button id="metrics-more" class="round quiet gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.500V2.800M12 21.200V18.500M5.500 12H2.800M21.200 12H18.500M7.400 7.400L5.500 5.500M18.500 18.500L16.600 16.600M7.400 16.600L5.500 18.500M18.500 5.500L16.600 7.400"/></svg></button></header>
   <p id="metrics-note" class="small" aria-live="polite"></p>
   <div id="metrics"></div>
   </div>
@@ -42,7 +42,7 @@
   <div id="view-add" hidden>
   <h1>Add food</h1>
   <div id="meal-pick" class="chips" role="group" aria-label="Meal"></div>
-  <input id="find" type="search" placeholder="Search foods and restaurants" aria-label="Search foods and restaurants">
+  <input id="find" type="search" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Search foods and restaurants" aria-label="Search foods and restaurants">
   <div id="tools">
     <button data-tool="barcode" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M15 6v12M17.5 6v12M20 6v12"/></svg>Barcode</button>
     <button data-tool="photo" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg>Photo</button>
@@ -71,13 +71,12 @@
   </section>
   </div>
 
-  <div id="view-targets" hidden>
-  <h1>Targets</h1>
-  <section><div id="profile"></div></section>
-  </div>
-
   <div id="view-more" hidden>
-  <h1>More</h1>
+  <h1>Settings</h1>
+  <section>
+    <h2>Targets</h2>
+    <div id="profile"></div>
+  </section>
   <section>
     <h2>Backup</h2>
     <p id="backup-state" class="small"></p>
@@ -108,15 +107,13 @@
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 14 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 15 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav>
-  <button id="nav-today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/></svg>Today</button>
   <button id="nav-metrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/></svg>Metrics</button>
   <button id="nav-add" aria-label="Add food">+</button>
-  <button id="nav-targets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20.5V4.5c4-2 7 2 12 0v9c-5 2-8-2-12 0"/></svg>Targets</button>
-  <button id="nav-more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>More</button>
+  <button id="nav-today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/></svg>Today</button>
 </nav>
 <div id="tray" hidden><button id="tray-open" class="item"></button><button id="tray-log"></button></div>
 <dialog id="sheet"></dialog>
