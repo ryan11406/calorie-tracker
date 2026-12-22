@@ -31,6 +31,7 @@ export async function scanLive(box, onCode, onError) {
   video.muted = true;
   video.playsInline = true;
   let live = true;
+  const [track] = stream.getVideoTracks();
   const stop = () => { live = false; stream.getTracks().forEach((t) => t.stop()); video.remove(); };
   try {
     video.srcObject = stream;
@@ -47,5 +48,7 @@ export async function scanLive(box, onCode, onError) {
     setTimeout(tick, 200);
   };
   tick();
+  // iPhones report the light through capabilities. What it was set to is tracked by the caller, since iOS misreports it.
+  stop.flash = track.getCapabilities?.().torch ? (on) => track.applyConstraints({ advanced: [{ torch: on }] }) : null;
   return stop;
 }

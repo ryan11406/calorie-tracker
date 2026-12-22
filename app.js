@@ -66,42 +66,83 @@ $('make').onclick = async () => {
   }
 };
 
+// ---- Barcode screen: opens on the camera, with a flash and a box to type the number ----
+const scanView = $('scan-view');
+let stopCamera;
+let session = 0;
+function closeCamera() {
+  session += 1;
+  stopCamera?.();
+  stopCamera = null;
+  $('flash').hidden = true;
+  $('flash').setAttribute('aria-pressed', 'false');
+}
+function scanMode(typing) {
+  $('scan-live').hidden = typing;
+  $('scan-type').hidden = !typing;
+  $('scan-swap').textContent = typing ? 'Use camera' : 'Type barcode';
+}
+async function openCamera() {
+  closeCamera();
+  scanMode(false);
+  const mine = session;
+  show('barcode', 'Starting camera…');
+  try {
+    const stop = await scanLive($('camera'), (code) => { closeCamera(); lookUp(code); }, () => { closeCamera(); typeInstead('Scanning failed. Type the number instead.'); });
+    // Closed or switched while the camera was starting.
+    if (mine !== session) { stop(); return; }
+    stopCamera = stop;
+    $('flash').hidden = !stop.flash;
+    show('barcode', 'Place the barcode in the frame');
+  } catch {
+    if (mine === session) typeInstead('Couldn’t open the camera. Allow camera access, or type the number.');
+  }
+}
+function typeInstead(message = '') {
+  closeCamera();
+  scanMode(true);
+  show('barcode', message, message ? 'bad' : undefined);
+}
+document.querySelector('[data-tool=barcode]').onclick = () => {
+  ui.openTool(null);
+  $('digits').value = '';
+  scanView.showModal();
+  openCamera();
+};
+$('scan-close').onclick = () => scanView.close();
+scanView.onclose = closeCamera;
+// Focus has to happen inside the tap, or iOS won't open the number pad.
+$('scan-swap').onclick = () => { if ($('scan-type').hidden) { typeInstead(); $('digits').focus(); } else openCamera(); };
+$('flash').onclick = async () => {
+  const on = $('flash').getAttribute('aria-pressed') !== 'true';
+  try { await stopCamera.flash(on); $('flash').setAttribute('aria-pressed', String(on)); } catch { show('barcode', 'The flash isn’t available right now.'); }
+};
+document.addEventListener('visibilitychange', () => {
+  if (!scanView.open || $('scan-live').hidden) return;
+  if (document.hidden) closeCamera(); else openCamera();
+});
+
 async function lookUp(code) {
   $('digits').value = code;
+  scanMode(true);
   await task('barcode', $('lookup'), async () => {
     if (!validBarcode(code)) throw new Error('That number fails the barcode check. Scan again or retype it.');
+    const open = (food) => { scanView.close(); ui.addFood(food); };
     // A product already saved on the phone works with no signal.
     const saved = (await store.all('foods')).find((f) => f.id === 'off-' + code);
-    if (saved) { show('barcode', saved.name, 'ok'); ui.addFood(saved); return; }
+    if (saved) { open(saved); return; }
     const data = await api('/barcode/' + code);
+    if (!scanView.open) return;
     const food = data.found ? fromOpenFoodFacts(code, data.product) : null;
     if (!food || food.nutrients.kcal === undefined) {
-      const make = Object.assign(el('button', 'Add it from the label'), { className: 'quiet', onclick: () => ui.newFood('off-' + code) });
-      show('barcode', [el('div', `${code}: ${food ? 'no calories listed' : 'not in Open Food Facts'}.`), make], 'ok');
+      const make = Object.assign(el('button', 'Add it from the label'), { onclick: () => { scanView.close(); ui.newFood('off-' + code); } });
+      show('barcode', [el('p', food ? 'Found it, but Open Food Facts lists no calories.' : 'This one isn’t in Open Food Facts.'), make]);
       return;
     }
     await store.put('foods', food);
-    show('barcode', [el('strong', food.name), el('div', 'Source: Open Food Facts')], 'ok');
-    ui.addFood(food);
+    open(food);
   });
 }
-
-let stopCamera;
-const closeCamera = () => { stopCamera?.(); stopCamera = null; $('scan').textContent = 'Scan with camera'; };
-$('scan').onclick = async () => {
-  if (stopCamera) { closeCamera(); show('barcode', ''); return; }
-  $('scan').disabled = true;
-  show('barcode', 'Starting camera…');
-  try {
-    stopCamera = await scanLive($('camera'), (code) => { closeCamera(); lookUp(code); }, () => { closeCamera(); show('barcode', 'Scanning failed. Try "Use a photo".', 'bad'); });
-    $('scan').textContent = 'Stop camera';
-    show('barcode', 'Hold the barcode inside the picture.');
-  } catch {
-    closeCamera();
-    show('barcode', 'Could not start the scanner. Allow the camera, or try "Use a photo".', 'bad');
-  } finally { $('scan').disabled = false; }
-};
-document.addEventListener('visibilitychange', () => { if (document.hidden && stopCamera) { closeCamera(); show('barcode', ''); } });
 
 $('scan-file').onchange = async (e) => {
   const file = e.target.files[0];

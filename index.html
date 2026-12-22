@@ -44,21 +44,13 @@
   <div id="meal-pick" class="chips" role="group" aria-label="Meal"></div>
   <input id="find" type="search" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Search foods and restaurants" aria-label="Search foods and restaurants">
   <div id="tools">
-    <button data-tool="barcode" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M15 6v12M17.5 6v12M20 6v12"/></svg>Barcode</button>
+    <button data-tool="barcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M15 6v12M17.5 6v12M20 6v12"/></svg>Barcode</button>
     <button data-tool="photo" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg>Photo</button>
     <button data-tool="restaurant" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M4.5 4v5a2.5 2.5 0 0 0 5 0V4M17 20V4c-2.5 1-3.5 4-3.5 8H17"/></svg>Restaurant</button>
     <button data-tool="new" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5l3 3L9 18z"/></svg>My own</button>
   </div>
   <section id="tool-restaurant" hidden></section>
   <section id="tool-new" hidden><h2>Add your own</h2><div class="row"><button id="quick-add">Quick add</button><button id="new-food" class="quiet">New food</button><button id="new-recipe" class="quiet">New recipe</button></div></section>
-  <section id="tool-barcode" hidden>
-    <h2>Barcode <span id="dot-barcode" class="dot"></span></h2>
-    <div id="camera"></div>
-    <div class="row"><button id="scan">Scan with camera</button><label class="button quiet">Use a photo<input id="scan-file" type="file" accept="image/*" capture="environment" hidden></label></div>
-    <label>Or type the number<input id="digits" inputmode="numeric"></label>
-    <button id="lookup" class="quiet">Look up</button>
-    <div id="out-barcode" class="out" aria-live="polite"></div>
-  </section>
   <section id="tool-photo" hidden>
     <h2>Food photo <span id="dot-photo" class="dot"></span></h2>
     <p class="small">The photo goes to Google's free Gemini tier. People at Google may review it, so keep faces and papers out.</p>
@@ -107,7 +99,7 @@
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 19 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 20 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav>
@@ -117,6 +109,13 @@
 </nav>
 <div id="tray" hidden><button id="tray-open" class="item"></button><button id="tray-log"></button></div>
 <dialog id="sheet"></dialog>
+<dialog id="scan-view" aria-label="Scan barcode">
+  <header><button id="scan-close" class="round quiet" aria-label="Close">×</button><h2>Scan barcode</h2></header>
+  <div id="scan-live"><div id="camera"></div><div id="frame"></div></div>
+  <div id="scan-type" hidden><label>Barcode number<input id="digits" inputmode="numeric" autocomplete="off"></label><button id="lookup">Look up</button><label class="button quiet">Use a photo of the barcode<input id="scan-file" type="file" accept="image/*" hidden></label></div>
+  <div id="out-barcode" class="out" aria-live="polite"></div>
+  <footer><button id="flash" class="quiet" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L6 13.500h5L10.500 21 18 10.500h-5z"/></svg>Flash</button><button id="scan-swap" class="quiet">Type barcode</button></footer>
+</dialog>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

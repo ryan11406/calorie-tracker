@@ -149,59 +149,103 @@ function plate(sum, target) {
     from += size;
     return arc;
   });
-  return svg('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' }, svg('circle', { class: 'rim', cx: 60, cy: 60, r: 52 }), svg('circle', { class: 'well', cx: 60, cy: 60, r: 41 }), ...arcs);
+  return svg('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' }, svg('circle', { class: 'rim', cx: 60, cy: 60, r: 52 }), ...arcs);
 }
 
 const bar = (k, value, target) => el('progress', { className: k, max: target || 1, value: target ? Math.min(value || 0, target) : 0 });
 const whole = (n) => Math.round(n || 0).toLocaleString();
 
-function hero(sum, partial, t) {
+// The summary has three pages you swipe between: energy, macros, nutrients.
+let page = 0;
+const ring = (parts, full) => {
+  let from = 0;
+  const arcs = parts.filter(([, v]) => v > 0).map(([k, v]) => {
+    const size = Math.min(100 - from, (v / full) * 100);
+    const arc = svg('circle', { class: `arc ${k}`, cx: 60, cy: 60, r: 52, pathLength: 100, 'stroke-dasharray': `${size} ${100 - size}`, 'stroke-dashoffset': -from });
+    from += size;
+    return arc;
+  });
+  return svg('svg', { viewBox: '0 0 120 120', 'aria-hidden': 'true' }, svg('circle', { class: 'rim', cx: 60, cy: 60, r: 52 }), ...arcs);
+};
+const dial = (label, value, drawing, onclick) => el('button', { type: 'button', className: 'dial', onclick }, el('span', { className: 'plate' }, drawing, el('strong', value)), el('span', label));
+
+function energyPage(sum, partial, t) {
   const eaten = Math.round(sum.kcal || 0);
   const left = t.kcal ? Math.round(t.kcal) - eaten : null;
-  const about = partial.has('kcal') ? 'at least ' : '';
-  return [
-    el('div', { className: 'plate' }, plate(sum, t.kcal), el('div', { className: 'count' },
-      el('strong', left === null ? whole(eaten) : whole(Math.abs(left))),
-      el('span', left === null ? 'eaten' : left < 0 ? 'over' : 'left'))),
-    el('button', { type: 'button', className: 'eaten', onclick: () => sources('kcal', dayEntries()), textContent: t.kcal ? `${about}${whole(eaten)} eaten of ${whole(t.kcal)}` : `${about}${whole(eaten)} calories logged` }),
-    el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('button', { type: 'button', className: 'stat', onclick: () => sources(k, dayEntries()) },
-      el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])}${t[k] ? ` / ${Math.round(t[k])}` : ''} g`), bar(k, sum[k], t[k])))),
-    el('details', {}, el('summary', 'All nutrients'), el('div', { className: 'grid' }, d.NUTRIENTS.filter(([k]) => !['kcal', 'protein', 'carbs', 'fat', 'water'].includes(k)).map(([k, label, unit]) => el('button', { type: 'button', className: 'stat', onclick: () => sources(k, dayEntries()) },
-      el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])}${t[k] ? ` / ${Math.round(t[k])}` : ''} ${unit}`), t[k] ? bar('other', sum[k], t[k]) : null))),
-    partial.size ? el('p', { className: 'small', textContent: '≥ means some food didn’t list that nutrient, so the real total is higher.' }) : null),
-    t.kcal ? null : button('Set your targets', () => showTab('more'), ''),
-  ].filter(Boolean);
+  const burn = burnFor(date);
+  const e = state.profile ? d.energy(state.profile, burn) : null;
+  const burned = e ? e.total : burn?.active;
+  return el('div', { className: 'dials' },
+    dial('Eaten', `${partial.has('kcal') ? '≥' : ''}${whole(eaten)}`, plate(sum, t.kcal), () => sources('kcal', dayEntries())),
+    dial('Burned', burned == null ? '–' : whole(burned), ring(e ? [['rest', e.bmr], ['move', e.adjusted + e.tracker], ['work', e.exercise]] : [], e?.total || 1), burnSheet),
+    dial(left !== null && left < 0 ? 'Over' : 'Left', left === null ? '–' : whole(Math.abs(left)), ring(left === null ? [] : left < 0 ? [['over', 1]] : [['work', left]], left < 0 ? 1 : t.kcal || 1), () => (t.kcal ? burnSheet() : showTab('more'))));
 }
+
+const SHORT = { kcal: 'Calories', satfat: 'Sat fat' };
+function nutrientBar(k, sum, partial, goal, percent) {
+  const [, label, unit] = d.NUTRIENTS.find(([key]) => key === k);
+  const amount = `${partial.has(k) ? '≥' : ''}${whole(sum[k])}`;
+  return el('button', { type: 'button', className: 'gauge', onclick: () => sources(k, dayEntries()) },
+    el('span', {}, el('b', SHORT[k] || label), el('span', percent ? `${amount}${goal ? ` / ${whole(goal)}` : ''}${unit ? ` ${unit}` : ''}` : `${amount} ${unit}`), percent && goal ? el('span', `${Math.round(((sum[k] || 0) / goal) * 100)}%`) : null),
+    bar(['protein', 'carbs', 'fat'].includes(k) ? k : 'other', sum[k], goal));
+}
+
+function drawSummary(sum, partial, t) {
+  const pages = el('div', { id: 'pages' },
+    energyPage(sum, partial, t),
+    el('div', { className: 'gauges' }, ['kcal', 'protein', 'carbs', 'fat'].map((k) => nutrientBar(k, sum, partial, t[k], true))),
+    el('div', { className: 'gauges two' }, ['fiber', 'sugar', 'satfat', 'sodium', 'potassium', 'calcium', 'iron', 'vitaminD'].map((k) => nutrientBar(k, sum, partial, t[k] || d.DAILY_VALUES[k]))));
+  const dots = ['Energy', 'Macros', 'Nutrients'].map((name, i) => button('', () => { page = i; pages.scrollTo({ left: i * pages.clientWidth, behavior: 'smooth' }); }, 'pip', name));
+  const mark = () => dots.forEach((x, i) => x.setAttribute('aria-current', String(i === page)));
+  pages.onscroll = () => { if (pages.clientWidth) { page = Math.max(0, Math.min(2, Math.round(pages.scrollLeft / pages.clientWidth))); mark(); } };
+  mark();
+  $('summary').replaceChildren(pages, el('div', { className: 'pips' }, dots), ...(t.kcal ? [] : [button('Set your targets', () => showTab('more'), 'wide')]));
+  keepPage();
+}
+// Redrawing or leaving the tab resets the scroll, so put the page back.
+function keepPage() { const pages = $('pages'); if (pages?.clientWidth) pages.scrollLeft = page * pages.clientWidth; }
 
 const burnFor = (day) => state.burns.find((b) => b.id === day);
 const targetsFor = (day) => d.dayTargets(state.targets, state.profile, burnFor(day));
 const row = (label, value, note) => el('div', { className: 'line' }, el('span', {}, label, note ? el('span', { className: 'small', textContent: note }) : null), el('span', value));
 
+const workoutName = (w) => w.name.replace(/_/g, ' ').replace(/^([A-Z ]+)$/, (x) => x[0] + x.slice(1).toLowerCase());
+// Workouts from Google Health, and what they did to the day's goal.
 function drawBurn() {
+  const workouts = burnFor(date)?.workouts || [];
+  $('burn').hidden = !workouts.length;
+  if (!workouts.length) return;
+  const p = state.profile;
+  const { above } = p ? d.energy(p, burnFor(date)) : { above: 0 };
+  const raised = state.targets?.kcal && p?.addBurned ? targetsFor(date).kcal - (state.targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : state.targets.kcal) : 0;
+  const note = !state.targets?.kcal ? 'Set your targets to have these raise your goal' : !p?.addBurned ? 'Not added to your goal. You can turn that on in Settings.' : raised >= 1 ? `Goal raised by ${whole(raised)} cal` : above > 0 ? 'Your goal stays at the safe minimum' : 'Goal not raised yet: activity is still within your baseline';
+  $('burn').replaceChildren(el('div', { className: 'pair' }, el('h2', {}, 'Workouts', el('span', { className: 'small', textContent: note })), button('Details', burnSheet, 'quiet')),
+    ...workouts.map((w) => row(workoutName(w), w.kcal ? `${whole(w.kcal)} cal` : 'No calories recorded', `${w.minutes} min`)));
+}
+
+function burnSheet() {
   const p = state.profile;
   const burn = burnFor(date);
-  const head = el('div', { className: 'pair' });
-  const refresh = button('Sync', () => sync(true), 'quiet');
+  const synced = burn ? `${burn.steps == null ? '' : whole(burn.steps) + ' steps · '}synced ${new Date(burn.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Not synced for this day';
+  const refresh = button('Sync now', async () => { await sync(true); if ($('sheet').open) burnSheet(); }, 'quiet');
   if (!p) {
-    head.append(el('h2', {}, 'Burned', el('span', { className: 'small', textContent: burn?.active == null ? 'Add your goal weight to see this' : `${whole(burn.active)} active cal · ${whole(burn.steps)} steps` })), button('Set up', () => showTab('more'), ''));
-    $('burn').replaceChildren(head);
+    sheet('Burned', el('p', burn?.active == null ? 'Add your weight and goal in Settings to see your total burn.' : `${whole(burn.active)} active calories. Add your weight and goal in Settings to see your total burn.`), el('p', { className: 'small', textContent: synced }),
+      el('div', { className: 'row' }, button('Set up', () => { $('sheet').close(); showTab('more'); }, ''), refresh));
     return;
   }
   const e = d.energy(p, burn);
   const plan = d.plan(p);
   const t = targetsFor(date);
-  const synced = burn ? `${burn.steps == null ? '' : whole(burn.steps) + ' steps · '}synced ${new Date(burn.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Not synced for this day';
-  head.append(el('h2', {}, `Burned ${whole(e.total)} cal`, el('span', { className: 'small', textContent: synced })), refresh);
   const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
   const base = state.targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : state.targets ? [row('Your own target', whole(state.targets.kcal))] : [];
   const floorNote = state.targets?.auto && plan.change < 0 && t.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
-  $('burn').replaceChildren(head, el('details', {}, el('summary', 'How this adds up'),
-    row('Resting (BMR)', whole(e.bmr)),
-    row('Baseline activity left', whole(e.adjusted), `${whole(e.baseline)} at the start of the day`),
-    row('Activity from Google Health', whole(e.tracker), 'outside workouts'),
-    row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${w.name}, ${w.minutes} min`).join(' · ')),
-    row('Total burned', whole(e.total)),
-    state.targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null));
+  sheet(`Burned ${whole(e.total)} cal`, el('p', { className: 'small', textContent: synced }), el('div', { className: 'keyed' },
+    el('i', { className: 'rest' }), row('Resting (BMR)', whole(e.bmr)),
+    el('i', { className: 'move' }), row('Baseline activity left', whole(e.adjusted), `${whole(e.baseline)} at the start of the day`),
+    el('i', { className: 'move' }), row('Activity from Google Health', whole(e.tracker), 'outside workouts'),
+    el('i', { className: 'work' }), row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${workoutName(w)}, ${w.minutes} min`).join(' · '))),
+    state.targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null,
+    el('div', { className: 'row' }, refresh));
 }
 
 // Brings in the shown day, yesterday and today. Asks Google at most every 10 minutes unless tapped.
@@ -247,7 +291,8 @@ function sources(key, entries, when = 'this day') {
   const of = unit ? ` ${unit}` : '';
   sheet(label, el('p', { className: 'small', textContent: rows.length ? `${whole(total)}${of} ${when}, by food` : entries.length ? `None recorded ${when}.` : 'Nothing logged yet.' }),
     ...rows.slice(0, 25).map((r) => el('div', { className: 'source' }, row(r.name, `${whole(r.amount)}${of}`, `${Math.round((r.amount / total) * 100)}%${r.times > 1 ? ` · ${r.times} times` : ''}`), el('progress', { className: 'other', max: rows[0].amount, value: r.amount }))),
-    unlisted.length ? el('p', { className: 'small', textContent: `Not listed for: ${unlisted.slice(0, 8).join(', ')}${unlisted.length > 8 ? ` and ${unlisted.length - 8} more` : ''}. The real total may be higher.` }) : null);
+    unlisted.length ? el('p', { className: 'small', textContent: `Not listed for: ${unlisted.slice(0, 8).join(', ')}${unlisted.length > 8 ? ` and ${unlisted.length - 8} more` : ''}. The real total may be higher.` }) : null,
+    when === 'this day' && d.DAILY_VALUES[key] && !targetsFor(date)?.[key] ? el('p', { className: 'small', textContent: `The bar fills at ${whole(d.DAILY_VALUES[key])}${of}, the FDA Daily Value.` }) : null);
 }
 
 function drawWeek() {
@@ -272,11 +317,11 @@ function drawDay() {
   $('date').value = date;
   $('day-name').textContent = date === today ? 'Today' : date === shift(today, -1) ? 'Yesterday' : new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   drawWeek();
-  $('summary').replaceChildren(...hero(sum, partial, t));
+  drawSummary(sum, partial, t);
   drawBurn();
   $('credit').replaceChildren(...(list.some((e) => d.isRemote(e.food)) ? [credit()] : []));
   quietFill();
-  $('water').textContent = `${Math.round(sum.water || 0)}${t.water ? ` of ${Math.round(t.water)}` : ''} fl oz`;
+  $('water').textContent = `${Math.round(sum.water || 0)}${t.water ? ` of ${Math.round(t.water)}` : ''} fl oz\nCaffeine ${partial.has('caffeine') && sum.caffeine ? '≥' : ''}${whole(sum.caffeine)} mg`;
 
   $('meals').replaceChildren(...d.MEALS.map((name) => {
     const items = list.filter((e) => e.meal === name);
@@ -330,7 +375,7 @@ async function logAll(entries, text) {
   await changed();
   toast(text, async () => { for (const e of entries) await store.remove('entries', e.id); await changed(); });
 }
-const log = (food, unit, qty, inMeal = meal, serving) => logAll([{ ...d.makeEntry(food, unit, qty, date, inMeal), serving }], `Added ${food.name} to ${inMeal}.`);
+const log = (food, unit, qty, inMeal = meal, serving) => logAll([{ ...d.makeEntry(food, unit, qty, date, inMeal), serving }], inMeal === 'Water' ? 'Water added.' : `Added ${food.name} to ${inMeal}.`);
 
 // ---- The plate: gather several foods, then log them together ----
 const itemKcal = (items) => d.totals(items.map((i) => ({ ...i, meal: '' })));
@@ -1164,11 +1209,12 @@ function wireBackup() {
 }
 
 // ---- Screens ----
-function openTool(name) {
+export function openTool(name) {
   for (const b of $('tools').children) {
     const on = b.dataset.tool === name;
     b.setAttribute('aria-expanded', String(on));
-    $('tool-' + b.dataset.tool).hidden = !on;
+    const box = $('tool-' + b.dataset.tool);
+    if (box) box.hidden = !on;
   }
   const was = dining;
   dining = name === 'restaurant';
@@ -1181,6 +1227,7 @@ export function showTab(name) {
     if (view !== 'more') $('nav-' + view).setAttribute('aria-current', view === name ? 'page' : 'false');
   }
   drawTray();
+  if (name === 'today') keepPage();
   if (name === 'add') { openTool(null); drawFinder(); }
   scrollTo(0, 0);
   if (name === 'metrics') { drawMetrics(); history(); }
@@ -1200,7 +1247,7 @@ export async function start(callHelper) {
   $('water-16').onclick = () => addWater(16);
   $('water-undo').onclick = undoWater;
   $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; drawFinder(); drawTray(); }, 'chip')));
-  for (const b of $('tools').children) b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
+  for (const b of $('tools').children) if (b.dataset.tool !== 'barcode') b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
   watchFinger();
   // The keyboard's return key puts the keyboard away. Its label says so.
   const typing = (node) => node.matches?.('input:not([type=checkbox], [type=date], [type=file])');

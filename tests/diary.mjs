@@ -236,3 +236,11 @@ test('plain versions win over special ones', () => {
   assert.ok(per100('brown rice') > 105 && per100('brown rice') < 130, best('brown rice').name);
   for (const [q, name] of [['milk', /^Milk/], ['steak', /^Beef, steak|^Steak, /], ['coffee', /^Coffee, brewed/], ['salmon', /^Fish, salmon/], ['mashed potatoes', /^Potato, mashed/], ['strawberry', /^Strawberries/], ['tomatoes', /^Tomato/], ['cookies', /cookie/i], ['pizza', /^Pizza/]]) assert.match(best(q).name, name, q);
 });
+
+test('a workout that syncs before the day total still counts in full', () => {
+  const early = d.energy(person, { active: 100, workouts: [{ minutes: 40, kcal: 400 }] });
+  assert.equal(early.exercise, 400);
+  assert.equal(early.tracker, 0);
+  const none = d.energy(person, { active: 100, workouts: [] });
+  assert.ok(early.above > 300 && none.above === 0);
+});

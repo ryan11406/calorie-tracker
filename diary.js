@@ -5,6 +5,8 @@ export const NUTRIENTS = [
   ['potassium', 'Potassium', 'mg'], ['calcium', 'Calcium', 'mg'], ['iron', 'Iron', 'mg'], ['vitaminD', 'Vitamin D', 'mcg'],
   ['caffeine', 'Caffeine', 'mg'], ['water', 'Water', 'fl oz'],
 ];
+// FDA Daily Values for adults, used for the Nutrients bars where you have no target of your own.
+export const DAILY_VALUES = { fiber: 28, satfat: 20, sodium: 2300, potassium: 4700, calcium: 1300, iron: 18, vitaminD: 20 };
 export const KEYS = NUTRIENTS.map(([k]) => k);
 export const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
 export const OUNCE = 28.349523;
@@ -300,8 +302,9 @@ export function energy(profile, burn) {
   const logged = workouts.reduce((t, w) => t + w.kcal, 0);
   const minutes = Math.min(AWAKE, workouts.reduce((t, w) => t + w.minutes, 0));
   const active = burn?.active ?? null;
-  const exercise = active === null ? logged : Math.min(logged, active);
-  const tracker = active === null ? 0 : active - exercise;
+  // The day's active total normally includes workouts. If a workout is bigger, the total hasn't caught up yet.
+  const exercise = logged;
+  const tracker = Math.max(0, (active ?? 0) - logged);
   const adjusted = Math.max(0, baseline * (1 - minutes / AWAKE) - tracker);
   return { bmr, baseline, adjusted, tracker, exercise, total: bmr + adjusted + tracker + exercise, above: Math.max(0, adjusted + tracker + exercise - baseline) };
 }
