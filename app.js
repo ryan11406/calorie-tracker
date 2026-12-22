@@ -173,5 +173,17 @@ $('wipe').onclick = () => {
   $('code').value = (await store.get('code')) || '';
   navigator.storage?.persist?.();
   await ui.start(api);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 })();
+
+// A new version downloads in the background, then takes over: at once if you've only just opened the app
+// and aren't in the middle of something, otherwise when you tap Reload.
+if ('serviceWorker' in navigator) {
+  const workers = navigator.serviceWorker;
+  const firstVisit = !workers.controller;
+  workers.addEventListener('controllerchange', () => {
+    if (firstVisit) return;
+    const busy = document.querySelector('dialog[open]') || document.activeElement?.matches('input, select');
+    if (performance.now() < 15000 && !busy) location.reload(); else ui.updateReady();
+  });
+  workers.register('sw.js').then((reg) => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); })).catch(() => {});
+}

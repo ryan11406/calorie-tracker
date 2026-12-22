@@ -43,6 +43,11 @@ async function changed() {
   drawFinder();
 }
 
+export function updateReady() {
+  $('update').hidden = false;
+  $('update').querySelector('button').onclick = () => location.reload();
+}
+
 let toastTimer;
 function toast(text, undo) {
   const t = $('toast');
