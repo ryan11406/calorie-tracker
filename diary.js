@@ -425,13 +425,14 @@ export function dayTargets(targets, profile, burn) {
 const step = (day, by) => { const [y, m, dd] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + by)).toISOString().slice(0, 10); };
 export const dayList = (last, count) => Array.from({ length: count }, (_, i) => step(last, i - count + 1));
 
-export function dayTable({ entries, burns, profile }, days, targetFor) {
+export function dayTable({ entries, burns, ...plan }, days, targetFor) {
   const byDay = new Map(days.map((day) => [day, []]));
   entries.forEach((e) => byDay.get(e.date)?.push(e));
   const burnOn = new Map(burns.map((b) => [b.id, b]));
   return days.map((day) => {
     const list = byDay.get(day);
     const burn = burnOn.get(day);
+    const { profile } = planOn(plan, day);
     return { day, ...totals(list), logged: list.some((e) => e.meal !== 'Water'), active: burn?.active ?? null, burned: profile && burn && burn.active != null ? energy(profile, burn).total : null, target: targetFor(day) };
   });
 }
@@ -446,6 +447,17 @@ export function bucket(rows, get, weekly) {
     out.unshift({ day: group[0].day, value: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null, rows: group });
   }
   return out;
+}
+
+// Finished days keep the plan they had. Each change is kept with the day it started, and covers that day onward.
+// The plan before the first change covers everything earlier.
+export function keepPlan(plans, before, after, today) {
+  const kept = plans.length || !(before.profile || before.targets) ? plans : [{ from: '', ...before }];
+  return [...kept.filter((p) => p.from < today), { from: today, ...after }];
+}
+export function planOn({ plans = [], profile, targets }, day) {
+  const p = plans.findLast((x) => x.from <= day) || plans[0];
+  return { profile: p?.profile || profile, targets: p?.targets || targets };
 }
 
 // Keeps the plan on your current weight. Uses the smoothed trend, so one salty dinner doesn't move your target,

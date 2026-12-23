@@ -198,6 +198,23 @@ test('targets follow the weight trend, and keep what you set yourself', () => {
   assert.equal(d.followWeight({ profile: null, targets: auto, weights: at(180) }, today), null);
 });
 
+test('finished days keep the target and burn they had', () => {
+  const at = (lb) => { const profile = { ...person, weightLb: lb }; return { profile, targets: { ...d.plan(profile).targets, auto: true } }; };
+  const [a, b, c, e] = [at(190), at(185), at(180), at(179)];
+  let plans = d.keepPlan([], a, b, '2026-12-10');
+  plans = d.keepPlan(plans, b, c, '2026-12-20');
+  plans = d.keepPlan(plans, c, e, '2026-12-20');
+  assert.equal(plans.length, 3, 'one per day it changed');
+  const on = (day) => d.planOn({ plans, ...e }, day).profile.weightLb;
+  assert.deepEqual(['2026-01-01', '2026-12-09', '2026-12-10', '2026-12-19', '2026-12-20', '2026-12-31'].map(on), [190, 190, 185, 185, 179, 179]);
+  const burns = ['2026-12-09', '2026-12-20'].map((id) => ({ id, active: 300, workouts: [] }));
+  const rows = d.dayTable({ entries: [], burns, plans, ...e }, ['2026-12-09', '2026-12-20'], () => null);
+  assert.equal(rows[0].burned, d.energy(a.profile, burns[0]).total);
+  assert.equal(rows[1].burned, d.energy(e.profile, burns[1]).total);
+  assert.deepEqual(d.planOn({ plans: [], ...a }, '2026-12-01'), a, 'no changes yet');
+  assert.equal(d.keepPlan([], { profile: null, targets: null }, a, '2026-12-10').length, 1, 'first setup covers earlier days too');
+});
+
 test('reaching the goal holds steady instead of flipping to a surplus', () => {
   const today = '2026-12-23';
   const profile = { ...person, weightLb: 170.4 };

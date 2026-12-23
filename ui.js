@@ -29,13 +29,13 @@ const num = (input) => (input.value.trim() === '' ? undefined : Number(input.val
 
 let api;
 let date = localDate();
-let state = { entries: [], foods: [], meals: [], burns: [], weights: [], tray: [], lessons: [], gone: new Set(), targets: null, profile: null };
+let state = { entries: [], foods: [], meals: [], burns: [], weights: [], plans: [], tray: [], lessons: [], gone: new Set(), targets: null, profile: null };
 let generic = null;
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 && h >= 17 ? 'Dinner' : 'Snacks'; };
 let meal = mealNow();
 
 async function load() {
-  const [entries, foods, meals, burns, weights, targets, profile] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile')]);
+  const [entries, foods, meals, burns, weights, targets, profile, plans] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile'), store.get('plans')]);
   const tray = (await store.get('tray')) || [];
   const lessons = (await store.get('lessons')) || [];
   // Foods you deleted. Adding one again, such as by its barcode, brings it back.
@@ -46,7 +46,7 @@ async function load() {
     entries: entries.map((e) => d.fillItem(e, details)), foods: foods.map((f) => d.fillFood(f, details)),
     meals: meals.map((m) => ({ ...m, items: m.items.map((i) => d.fillItem(i, details)) })),
     tray: tray.map((i) => d.fillItem(i, details)),
-    lessons, gone, burns, weights, targets, profile: profile?.goalLb ? profile : null,
+    lessons, gone, burns, weights, plans: plans || [], targets, profile: profile?.goalLb ? profile : null,
   };
 }
 
@@ -108,13 +108,21 @@ async function changed() {
   return news;
 }
 
+// Every change to the plan goes through here, so past days keep the one they had.
+async function savePlan(profile, targets) {
+  const { profile: was, targets: had } = state;
+  const plans = d.keepPlan(state.plans, { profile: was, targets: had }, { profile, targets }, localDate());
+  await store.set('plans', plans);
+  if (profile) await store.set('profile', profile);
+  if (targets) await store.set('targets', targets);
+  Object.assign(state, { profile, targets, plans });
+}
+
 // A new weigh-in moves the plan and its targets. Returns what to say, if it's worth saying.
 async function followWeight() {
   const to = d.followWeight(state, localDate());
   if (!to) return '';
-  await store.set('profile', to.profile);
-  if (to.targets) await store.set('targets', to.targets);
-  Object.assign(state, { profile: to.profile, targets: to.targets });
+  await savePlan(to.profile, to.targets);
   // Don't pull the form out from under you while you're typing in it.
   if (!$('profile').contains(document.activeElement)) await drawProfile();
   const kcal = to.targets?.auto ? whole(to.targets.kcal) : '';
@@ -205,7 +213,8 @@ function energyPage(sum, partial, t) {
   const eaten = Math.round(sum.kcal || 0);
   const left = t.kcal ? Math.round(t.kcal) - eaten : null;
   const burn = burnFor(date);
-  const e = state.profile ? d.energy(state.profile, burn) : null;
+  const { profile } = planFor(date);
+  const e = profile ? d.energy(profile, burn) : null;
   const burned = e ? e.total : burn?.active;
   return el('div', { className: 'dials' },
     dial('Eaten', `${partial.has('kcal') ? '≥' : ''}${whole(eaten)}`, plate(sum, t.kcal), () => sources('kcal', dayEntries())),
@@ -238,7 +247,8 @@ function drawSummary(sum, partial, t) {
 function keepPage() { const pages = $('pages'); if (pages?.clientWidth) pages.scrollLeft = page * pages.clientWidth; }
 
 const burnFor = (day) => state.burns.find((b) => b.id === day);
-const targetsFor = (day) => d.dayTargets(state.targets, state.profile, burnFor(day));
+const planFor = (day) => d.planOn(state, day);
+const targetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day)); };
 const row = (label, value, note) => el('div', { className: 'line' }, el('span', {}, label, note ? el('span', { className: 'small', textContent: note }) : null), el('span', value));
 
 const workoutName = (w) => w.name.replace(/_/g, ' ').replace(/^([A-Z ]+)$/, (x) => x[0] + x.slice(1).toLowerCase());
@@ -247,16 +257,16 @@ function drawBurn() {
   const workouts = burnFor(date)?.workouts || [];
   $('burn').hidden = !workouts.length;
   if (!workouts.length) return;
-  const p = state.profile;
+  const { profile: p, targets } = planFor(date);
   const { above } = p ? d.energy(p, burnFor(date)) : { above: 0 };
-  const raised = state.targets?.kcal && p?.addBurned ? targetsFor(date).kcal - (state.targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : state.targets.kcal) : 0;
-  const note = !state.targets?.kcal ? 'Set your targets to have these raise your goal' : !p?.addBurned ? 'Not added to your goal. You can turn that on in Settings.' : raised >= 1 ? `Goal raised by ${whole(raised)} cal` : above > 0 ? 'Your goal stays at the safe minimum' : 'Goal not raised yet: activity is still within your baseline';
+  const raised = targets?.kcal && p?.addBurned ? targetsFor(date).kcal - (targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : targets.kcal) : 0;
+  const note = !targets?.kcal ? 'Set your targets to have these raise your goal' : !p?.addBurned ? 'Not added to your goal. You can turn that on in Settings.' : raised >= 1 ? `Goal raised by ${whole(raised)} cal` : above > 0 ? 'Your goal stays at the safe minimum' : 'Goal not raised yet: activity is still within your baseline';
   $('burn').replaceChildren(el('div', { className: 'pair' }, el('h2', {}, 'Workouts', el('span', { className: 'small', textContent: note })), button('Details', burnSheet, 'quiet')),
     ...workouts.map((w) => row(workoutName(w), w.kcal ? `${whole(w.kcal)} cal` : 'No calories recorded', `${w.minutes} min`)));
 }
 
 function burnSheet() {
-  const p = state.profile;
+  const { profile: p, targets } = planFor(date);
   const burn = burnFor(date);
   const synced = burn ? `${burn.steps == null ? '' : whole(burn.steps) + ' steps · '}synced ${new Date(burn.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Not synced for this day';
   const refresh = button('Sync now', async () => { await sync(true); if ($('sheet').open) burnSheet(); }, 'quiet');
@@ -269,14 +279,14 @@ function burnSheet() {
   const plan = d.plan(p);
   const t = targetsFor(date);
   const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
-  const base = state.targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : state.targets ? [row('Your own target', whole(state.targets.kcal))] : [];
-  const floorNote = state.targets?.auto && plan.change < 0 && t.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
+  const base = targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : targets ? [row('Your own target', whole(targets.kcal))] : [];
+  const floorNote = targets?.auto && plan.change < 0 && t.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
   sheet(`Burned ${whole(e.total)} cal`, el('p', { className: 'small', textContent: synced }), el('div', { className: 'keyed' },
     el('i', { className: 'rest' }), row('Resting (BMR)', whole(e.bmr)),
     el('i', { className: 'move' }), row('Baseline activity left', whole(e.adjusted), `${whole(e.baseline)} at the start of the day`),
     el('i', { className: 'move' }), row('Activity from Google Health', whole(e.tracker), 'outside workouts'),
     el('i', { className: 'work' }), row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${workoutName(w)}, ${w.minutes} min`).join(' · '))),
-    state.targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null,
+    targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null,
     el('div', { className: 'row' }, refresh));
 }
 
@@ -1582,8 +1592,7 @@ async function drawProfile() {
       // Left as suggested, calories keep following the plan. A typed number stays fixed.
       const from = suggested || (state.targets?.auto ? state.targets : null);
       chosen.auto = !!from && chosen.kcal === from.kcal;
-      if (suggested) await store.set('profile', suggested.profile);
-      await store.set('targets', chosen);
+      await savePlan(suggested?.profile || state.profile, chosen);
       await changed();
       await drawProfile();
       toast('Targets saved.');
@@ -1613,7 +1622,7 @@ const payload = async () => {
   const data = {};
   for (const n of store.DATA_STORES) data[n] = await store.all(n);
   // The helper address and access code are deliberately left out.
-  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, chains: await store.get('chains') || null, lessons: await store.get('lessons') || null, gone: await store.get('gone') || null } };
+  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, plans: await store.get('plans') || [], chains: await store.get('chains') || null, lessons: await store.get('lessons') || null, gone: await store.get('gone') || null } };
 };
 const note = (text, bad) => { $('out-backup').textContent = text; $('out-backup').classList.toggle('bad', !!bad); };
 
@@ -1648,7 +1657,8 @@ async function restore(text) {
   const found = await unseal(text, $('phrase').value);
   const count = found.data.entries.length;
   if (!confirm(`Replace everything in this app with the backup from ${new Date(found.made).toLocaleString()} (${count} diary entries)?`)) return;
-  const settings = Object.fromEntries(Object.entries(found.settings || {}).filter(([k, v]) => ['profile', 'targets', 'chains', 'lessons', 'gone'].includes(k) && v));
+  // Older backups have no plan history. An empty one keeps this phone's from being mixed in.
+  const settings = Object.fromEntries(Object.entries({ plans: [], ...found.settings }).filter(([k, v]) => ['profile', 'targets', 'plans', 'chains', 'lessons', 'gone'].includes(k) && v));
   await store.replaceAll(found.data, settings);
   await store.set('dirty', Date.now());
   await load();
