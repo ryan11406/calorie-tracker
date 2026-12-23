@@ -415,7 +415,7 @@ async function logTray(inMeal = meal) {
   const now = Date.now();
   const items = state.tray;
   if (!items.length) return;
-  const entries = items.map((i, n) => ({ ...d.makeEntry(i.food, i.unit, i.qty, date, inMeal, crypto.randomUUID(), now + n), serving: i.serving, ...(i.estimate ? { estimate: i.estimate } : {}) }));
+  const entries = items.map((i, n) => ({ ...d.makeEntry(i.food, i.unit, i.qty, date, inMeal, crypto.randomUUID(), now + n), serving: i.serving, ...(i.estimate ? { estimate: i.estimate, asked: i.asked } : {}) }));
   const before = state.lessons;
   const lessons = items.reduce(d.learn, before);
   if (lessons !== before) await store.set('lessons', lessons);
@@ -789,6 +789,7 @@ async function editEntry(asked) {
   amountSheet(e.food, {
     unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', label: 'Save', replacing: e.id,
     save: async (unit, qty, m, food) => { await put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
+    also: isWater ? null : { label: 'Swap food', save: (unit, qty, m, food) => swapEntry({ ...e, food, unit, qty, meal: m }, e) },
     extra: [isWater ? null : button(e.date === localDate() ? 'Log again' : 'Log today', async () => { $('sheet').close(); await logAll(d.copyEntries([e], localDate()), `Added ${e.food.name} to today’s ${e.meal}.`); }), button('Delete', async () => {
       await store.remove('entries', e.id);
       $('sheet').close();
@@ -796,6 +797,35 @@ async function editEntry(asked) {
       toast('Deleted.', async () => { await put('entries', e); await changed(); });
     }, 'danger')],
   });
+}
+
+// Replace a food already in the diary. If a photo or description picked it, the next one uses your choice.
+function swapEntry(e, original) {
+  let picked = false;
+  pickFood(e.asked || e.food.typed || e.food.name.split(',')[0], (food) => {
+    picked = true;
+    const g = d.gramUnit(food);
+    const weight = d.itemGrams(e);
+    // The weight carries over when both foods have one. Otherwise start at one serving.
+    const amount = g >= 0 && weight > 0 ? { unit: g, qty: Math.round(weight * 10) / 10 } : { unit: 0, qty: food.servings[0].label === 'g' ? 100 : 1 };
+    amountSheet(food, {
+      ...amount, inMeal: e.meal, title: 'Check the amount', label: 'Swap', replacing: e.id,
+      save: async (unit, qty, m, full) => {
+        const before = state.lessons;
+        const lessons = d.learnSwap(before, original, full);
+        if (lessons !== before) await store.set('lessons', lessons);
+        await put('entries', { ...e, food: full, unit, qty, meal: m, serving: undefined });
+        await changed();
+        drawLessons();
+        toast(lessons === before ? `Swapped to ${full.name}.` : `Swapped to ${full.name}. The next ${e.estimate === 'said' ? 'description' : 'photo'} will use it too.`, async () => {
+          await store.set('lessons', before);
+          await put('entries', original);
+          await changed();
+          drawLessons();
+        });
+      },
+    });
+  }, { back: () => { if (!picked) editEntry(original); } });
 }
 
 // With no connection, a restaurant food can still be removed.

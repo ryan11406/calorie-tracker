@@ -373,6 +373,18 @@ test('a correction keeps the words and weights needed to show it', () => {
   assert.deepEqual(l.last, [150, 220]);
 });
 
+test('swapping a food in the diary teaches the next photo, but not the amount', () => {
+  const pie = { id: 'usda-1', name: 'Shepherd\'s pie', servings: [{ label: 'g', factor: 0.01 }], nutrients: { kcal: 123 } };
+  const mine = { ...pie, id: 'mine-1', name: 'Costco Shepherd\'s Pie' };
+  const l = d.learnSwap([], { estimate: 'photo', food: pie }, mine);
+  assert.equal(d.lessonFor(l, 'photo', 'Shepherd\'s Pie').pick.id, 'mine-1', 'an entry from before the words were kept');
+  assert.equal(d.portionFactor(l, 'photo', 'shepherd\'s pie', 'mine-1'), 1);
+  assert.equal(d.learnSwap([], { estimate: 'photo', asked: 'Cottage pie', food: pie }, mine)[0].label, 'Cottage pie');
+  assert.deepEqual(d.learnSwap([], { food: pie }, mine), [], 'a food you picked yourself teaches nothing');
+  assert.deepEqual(d.learnSwap([], { estimate: 'photo', asked: 'Pie', food: mine }, mine), [], 'the same food again');
+  assert.deepEqual(d.learnSwap([], { estimate: 'photo', food: { ...pie, name: 'Rice, white, cooked' } }, mine), []);
+});
+
 test('a misread label is noticed, and an ordinary one is not', () => {
   assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 8, fiber: 4 }), false);
   assert.equal(d.labelDoubt({ kcal: 90, protein: 2, carbs: 24, fat: 3, fiber: 15 }), false, 'high fiber');

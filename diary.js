@@ -534,6 +534,15 @@ export function learn(lessons, item) {
   return [{ ...rest, label: name, logs, foodId: food.id, ...(pick ? { pick } : {}), ...(amount ? { amount } : {}), ...(last ? { last } : {}) }, ...lessons.filter((l) => l !== old)].slice(0, 300);
 }
 
+// Swapping a food already in the diary teaches the pick, never the amount. Entries from before version 33 didn't keep
+// the words the photo gave, so a plain food name stands in; a database name with commas would never match a photo.
+export function learnSwap(lessons, entry, food) {
+  const { typed, name } = entry.food;
+  const asked = entry.asked || typed || (name.includes(',') || name.includes(' · ') ? '' : name);
+  if (!entry.estimate || !asked || entry.food.id === food.id) return lessons;
+  return learn(lessons, { estimate: entry.estimate, asked, byWeight: true, swapped: true, food, unit: 0, qty: 1 });
+}
+
 // A label's calories should be close to what its protein, carbs and fat add up to.
 export function labelDoubt({ kcal, protein, carbs, fat, fiber = 0 }) {
   if ([kcal, protein, carbs, fat].some((v) => v === undefined)) return false;
