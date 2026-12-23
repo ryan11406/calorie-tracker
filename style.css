@@ -244,6 +244,12 @@ dialog .wide + .wide { margin-top:10px; }
 .shot.low { max-height:24vh; object-fit:cover; margin:0; }
 .shot-button { display:block; width:100%; padding:0; margin:0 0 12px; border:0; border-radius:16px; background:none; overflow:hidden; }
 #photos-kept { margin-bottom:10px; }
+.photos { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px 8px; }
+.photos button { min-width:0; min-height:0; padding:0; border:0; border-radius:12px; background:none; color:var(--ink); text-align:left; }
+.photos img { display:block; width:100%; aspect-ratio:1; object-fit:cover; border-radius:12px; background:var(--raise); }
+.photos strong { display:block; margin-top:4px; font:600 .85rem/1.3 var(--num); }
+.photos span { display:block; color:var(--soft); font-size:.75rem; font-weight:400; }
+.photos + .wide { margin-top:12px; }
 #photos-kept[hidden], .thumb[hidden] { display:none; }
 dialog .item + .danger.wide { margin-top:12px; }
 .owned { padding-bottom:8px; }

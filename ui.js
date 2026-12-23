@@ -370,7 +370,7 @@ async function photoSheet(id, back) {
   if (!src || !items.length) return;
   const { sum, partial } = d.totals(items);
   const day = new Date(`${items[0].date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  subSheet(back, `${items[0].meal}, ${day}`, el('img', { className: 'shot', src, alt: 'Your photo of this meal' }),
+  (back ? subSheet.bind(null, back) : sheet)(`${items[0].meal}, ${day}`, el('img', { className: 'shot', src, alt: 'Your photo of this meal' }),
     el('div', { className: 'preview' }, el('strong', `${partial.has('kcal') ? 'at least ' : ''}${whole(sum.kcal)} cal`),
       el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])} g`))))),
     items.map((e) => el('button', { type: 'button', className: 'item', onclick: () => editEntry(e) }, el('span', {}, e.food.name, el('span', { className: 'small', textContent: d.amountText(e) })), el('span', kcalText(d.entryNutrients(e))))),
@@ -383,6 +383,31 @@ async function photoSheet(id, back) {
       await changed();
       toast('Photo deleted.');
     }, 'danger wide'));
+}
+// Every meal photo, newest first, at the foot of Metrics.
+let galleryRows = 3;
+let galleryShown = '';
+function drawGallery() {
+  if ($('view-metrics').hidden) return;
+  const plates = new Map();
+  for (const e of state.entries) if (e.photo) plates.set(e.photo, [...(plates.get(e.photo) || []), e]);
+  const all = [...plates].map(([id, items]) => ({ id, items, date: items[0].date, at: Math.max(...items.map((e) => e.at)) })).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+  const list = all.slice(0, galleryRows * 3).map((p) => ({ ...p, kcal: d.totals(p.items) }));
+  // Redrawn only when something in it changed, so the pictures don't reload under you.
+  const now = JSON.stringify([all.length, list.map((p) => [p.id, p.date, p.kcal.sum.kcal])]);
+  if (now === galleryShown) return;
+  galleryShown = now;
+  $('gallery').hidden = !all.length;
+  const today = localDate();
+  $('gallery').replaceChildren(el('h2', {}, 'Meal photos', el('span', { className: 'small', textContent: String(all.length) })),
+    el('div', { className: 'photos' }, list.map((p) => {
+      const when = p.date === today ? 'Today' : p.date === shift(today, -1) ? 'Yesterday' : new Date(`${p.date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const cal = `${p.kcal.partial.has('kcal') ? '≥' : ''}${whole(p.kcal.sum.kcal)} cal`;
+      const img = el('img', { alt: '' });
+      pictureOf(p.id).then((src) => { if (src) img.src = src; });
+      return el('button', { type: 'button', ariaLabel: `${p.items[0].meal}, ${when}, ${cal}`, onclick: () => photoSheet(p.id) }, img, el('strong', cal), el('span', when));
+    })),
+    ...(all.length > list.length ? [button('Show more', () => { galleryRows += 10; drawGallery(); }, 'quiet wide')] : []));
 }
 async function drawPhotoCount() {
   const count = (await store.ids('photos')).length;
@@ -742,7 +767,7 @@ function servingGrams(food, count = 1) {
   return grams < 100 ? Math.round(grams * 10) / 10 : Math.round(grams);
 }
 
-function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, star, top, extra = [] }) {
+function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, star, top, onDay = date, extra = [] }) {
   // Grams are always offered. If the weight isn't known yet, picking grams asks for it once.
   const base = food;
   const needsWeight = food.id !== 'water' && d.gramUnit(food) < 0;
@@ -762,8 +787,8 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', l
   const draw = () => {
     if (!food.servings[unitBox.value]) { preview.replaceChildren(el('span', 'Enter the weight below to use grams.')); share.replaceChildren(); return; }
     const n = d.scale(food.nutrients, (num(qtyBox) || 0) * food.servings[unitBox.value].factor);
-    const day = d.totals(dayEntries().filter((e) => e.id !== replacing)).sum.kcal || 0;
-    const target = targetsFor(date) || {};
+    const day = d.totals(dayEntries(onDay).filter((e) => e.id !== replacing)).sum.kcal || 0;
+    const target = targetsFor(onDay) || {};
     const left = target.kcal && n.kcal !== undefined ? Math.round(target.kcal - day - n.kcal) : null;
     const energy = MACROS.map(([k, , per]) => (n[k] || 0) * per);
     const all = energy.reduce((x, y) => x + y, 0);
@@ -810,7 +835,7 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', l
       if (saved) await put('foods', { ...saved, servings: food.servings, weight: food.weight });
       await run(Number(unitBox.value), q, mealBox.value, food);
     }, look)), extra),
-    food.id === 'water' ? null : el('h3', targetsFor(date)?.kcal ? 'Share of your day' : 'Nutrients'), food.id === 'water' ? null : share);
+    food.id === 'water' ? null : el('h3', targetsFor(onDay)?.kcal ? 'Share of your day' : 'Nutrients'), food.id === 'water' ? null : share);
 }
 
 // Opens the sheet straight away, so a tap always shows something, even with the keyboard up.
@@ -894,7 +919,7 @@ async function editEntry(asked) {
   const src = e.photo ? await pictureOf(e.photo) : null;
   amountSheet(e.food, {
     top: src ? el('button', { type: 'button', className: 'shot-button', ariaLabel: 'See the whole photo and everything in it', onclick: () => photoSheet(e.photo, () => editEntry(e)) }, el('img', { className: 'shot low', src, alt: 'Your photo of this meal' })) : null,
-    unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', label: 'Save', replacing: e.id,
+    unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', label: 'Save', replacing: e.id, onDay: e.date,
     save: async (unit, qty, m, food) => { await put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
     also: isWater ? null : { label: 'Swap food', save: (unit, qty, m, food) => swapEntry({ ...e, food, unit, qty, meal: m }, e) },
     extra: [isWater ? null : button(e.date === localDate() ? 'Log again' : 'Log today', async () => { $('sheet').close(); await logAll(d.copyEntries([e], localDate()), `Added ${e.food.name} to today’s ${e.meal}.`); }), button('Delete', async () => {
@@ -916,7 +941,7 @@ function swapEntry(e, original) {
     // The weight carries over when both foods have one. Otherwise start at one serving.
     const amount = g >= 0 && weight > 0 ? { unit: g, qty: Math.round(weight * 10) / 10 } : { unit: 0, qty: food.servings[0].label === 'g' ? 100 : 1 };
     amountSheet(food, {
-      ...amount, inMeal: e.meal, title: 'Check the amount', label: 'Swap', replacing: e.id,
+      ...amount, inMeal: e.meal, title: 'Check the amount', label: 'Swap', replacing: e.id, onDay: e.date,
       save: async (unit, qty, m, full) => {
         const before = state.lessons;
         const lessons = d.learnSwap(before, original, full);
@@ -1453,6 +1478,7 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
 // ---- Metrics ----
 function drawMetrics() {
   if ($('view-metrics').hidden) return;
+  drawGallery();
   metrics.draw($('metrics'), { state, el, button, today: localDate(), targetFor: targetsFor, logWeight, updateTargets, sources, status: history });
 }
 
