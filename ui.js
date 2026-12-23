@@ -374,7 +374,12 @@ const log = (food, unit, qty, inMeal = meal, serving) => logAll([{ ...d.makeEntr
 
 // ---- The plate: gather several foods, then log them together ----
 const itemKcal = (items) => d.totals(items.map((i) => ({ ...i, meal: '' })));
-async function saveTray(items) {
+let trayWrite = Promise.resolve();
+function saveTray(items) {
+  trayWrite = writeTray(items);
+  return trayWrite;
+}
+async function writeTray(items) {
   await store.set('tray', items.map((i) => d.stripItem(i)));
   await load();
   drawTray();
@@ -406,6 +411,7 @@ function drawTray() {
   $('tray-log').textContent = `Log to ${meal}`;
 }
 async function logTray(inMeal = meal) {
+  await trayWrite;
   const now = Date.now();
   const items = state.tray;
   if (!items.length) return;
@@ -433,30 +439,75 @@ let trayNote = '';
 function openTray() {
   const { tray } = state;
   if (!tray.length && !missing.length) { $('sheet').close(); return; }
-  const { sum, partial } = itemKcal(tray);
   const mealBox = select(d.MEALS.map((m) => [m, m]), meal);
   mealBox.onchange = () => { meal = mealBox.value; drawTray(); drawFinder(); send.textContent = `Log to ${meal}`; };
   const send = button(`Log to ${meal}`, async () => { $('sheet').close(); await logTray(mealBox.value); }, '');
-  // Weights guessed from a photo tend to come out low, by about a third in an NIH study.
-  const guessed = tray.filter((i) => i.estimate === 'photo' && i.byWeight);
-  const guessKcal = itemKcal(guessed).sum.kcal || 0;
-  const left = targetsFor(date)?.kcal ? Math.round(targetsFor(date).kcal - (d.totals(dayEntries()).sum.kcal || 0) - (sum.kcal || 0)) : null;
+  const totals = el('div', { className: 'preview' });
+  const low = el('p', { className: 'small' });
+  const draw = () => {
+    const { sum, partial } = itemKcal(state.tray);
+    const left = targetsFor(date)?.kcal ? Math.round(targetsFor(date).kcal - (d.totals(dayEntries()).sum.kcal || 0) - (sum.kcal || 0)) : null;
+    totals.replaceChildren(el('strong', `${partial.has('kcal') ? 'at least ' : ''}${whole(sum.kcal)} cal`), ...(left === null ? [] : [el('span', left < 0 ? `${whole(-left)} over for the day` : `leaves ${whole(left)} for the day`)]),
+      el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])} g`)))));
+    // Weights guessed from a photo tend to come out low, by about a third in an NIH study. One you changed is yours.
+    const guessKcal = itemKcal(state.tray.filter((i) => i.estimate === 'photo' && i.byWeight && !amountChanged(i))).sum.kcal || 0;
+    low.hidden = !guessKcal;
+    low.textContent = `Photo weights often come out low. This could be as high as ${whole((sum.kcal || 0) - guessKcal + guessKcal / 0.67)} cal, so check the amounts.`;
+  };
   sheet('On your plate', trayNote ? el('p', { className: 'hint', textContent: trayNote }) : null,
-    ...tray.map((i) => el('div', { className: 'pair' },
-      el('button', { type: 'button', className: 'item', onclick: () => editTrayItem(i) }, el('span', {}, i.food.name, el('span', { className: 'small', textContent: [d.amountText(i), i.guess].filter(Boolean).join(' · ') })), el('span', kcalText(d.entryNutrients(i)))),
-      i.estimate ? button('Swap', () => pickFood(i.asked, (food) => replaceItem(i, food)), 'quiet', `Swap ${i.food.name} for another food`) : null,
-      button('×', async () => { await saveTray(tray.filter((x) => x.key !== i.key)); openTray(); }, 'round quiet', `Remove ${i.food.name}`))),
+    ...tray.map((i) => trayLine(i, draw)),
     ...missing.map((m) => el('div', { className: 'pair' }, el('span', {}, m.name, el('span', { className: 'small', textContent: `No match found${m.grams > 0 ? ` · about ${Math.round(m.grams)} g` : ''}` })),
       button('Find', () => pickFood(m.name, async (food) => { missing = missing.filter((x) => x !== m); await saveTray([...state.tray, { ...guessItem(m, food), swapped: true }]); }), ''),
       button('×', () => { missing = missing.filter((x) => x !== m); openTray(); }, 'round quiet', `Skip ${m.name}`))),
-    el('div', { className: 'preview' }, el('strong', `${partial.has('kcal') ? 'at least ' : ''}${whole(sum.kcal)} cal`), ...(left === null ? [] : [el('span', left < 0 ? `${whole(-left)} over for the day` : `leaves ${whole(left)} for the day`)]),
-      el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])} g`))))),
-    guessKcal ? el('p', { className: 'small', textContent: `Photo weights often come out low. This could be as high as ${whole((sum.kcal || 0) - guessKcal + guessKcal / 0.67)} cal, so check the amounts.` }) : null,
+    totals, low,
     photoAsk && tray.some((i) => i.estimate) ? el('p', { className: 'small', textContent: `Worth checking: ${photoAsk}` }) : null,
     field('Meal', mealBox),
     el('div', { className: 'row' }, tray.length ? send : null, tray.length ? button('Save as a meal', () => saveMeal(tray)) : null, button('Clear', async () => { missing = []; photoAsk = trayNote = ''; await saveTray([]); $('sheet').close(); }, 'danger')));
+  draw();
+}
+// Whether you've moved a guess off the amount it started at.
+function amountChanged(i) {
+  if (!i.estimate || i.food.waiting) return false;
+  const now = i.byWeight ? d.itemGrams(i) : i.qty * i.food.servings[i.unit].factor / i.food.servings[0].factor;
+  return Math.abs(now - i.shown) > (i.byWeight ? 0.5 : 0.005);
+}
+// One food on the plate, with its amount in a box you can change right there.
+function trayLine(i, drawTotals) {
+  const kcal = el('span', { className: 'kcal-of' });
+  const lesson = el('p', { className: 'small learns' });
+  const unit = i.food.servings[i.unit].label;
+  const shown = (qty) => String(Math.round(qty * 100) / 100);
+  const box = number(shown(i.qty));
+  box.setAttribute('aria-label', `Amount of ${i.food.name}`);
+  const draw = (now) => {
+    kcal.textContent = kcalText(d.entryNutrients(now));
+    const teaches = amountChanged(now) && d.learn(state.lessons, now) !== state.lessons;
+    lesson.hidden = !teaches;
+    lesson.textContent = teaches ? `Changed from ${now.byWeight ? `${Math.round(now.shown)} g` : d.amountText({ food: now.food, unit: 0, qty: now.shown })}. The app learns this when you log.` : '';
+  };
+  const setTo = (qty) => {
+    const now = { ...(state.tray.find((x) => x.key === i.key) || i), qty };
+    state.tray = state.tray.map((x) => (x.key === i.key ? now : x));
+    saveTray(state.tray);
+    draw(now);
+    drawTotals();
+  };
+  let start = i.qty;
+  const good = () => { const q = num(box); return q > 0 && q < 100000 ? q : null; };
+  box.onfocus = () => { start = good() ?? start; box.select(); };
+  box.oninput = () => { if (good()) setTo(good()); };
+  // Left empty or unreadable: go back to the amount from before this edit.
+  box.onblur = () => { if (!good()) { box.value = shown(start); setTo(start); } };
+  draw(i);
+  return el('div', { className: 'ing' },
+    el('button', { type: 'button', className: 'item', onclick: () => editTrayItem(i) }, el('span', {}, i.food.name, i.guess ? el('span', { className: 'small', textContent: i.guess }) : null), kcal),
+    el('div', { className: 'row' }, box, button(/^(g|oz|fl oz|serving)$/.test(unit) ? unit : `× ${unit}`, () => editTrayItem(i), 'quiet unit', `Change the unit for ${i.food.name}, now ${unit}`),
+      i.estimate ? button('Swap', () => pickFood(i.asked, (food) => replaceItem(i, food)), 'quiet', `Swap ${i.food.name} for another food`) : null,
+      button('×', async () => { await trayWrite; await saveTray(state.tray.filter((x) => x.key !== i.key)); openTray(); }, 'round quiet', `Remove ${i.food.name}`)),
+    lesson);
 }
 async function editTrayItem(i) {
+  await trayWrite;
   const food = await ready(i.food);
   if (!food) return;
   const now = state.tray.find((x) => x.key === i.key) || i;
@@ -466,7 +517,11 @@ async function editTrayItem(i) {
   });
 }
 async function replaceItem(i, food) {
-  await saveTray(state.tray.map((x) => (x.key === i.key ? { ...guessItem({ kind: i.estimate, name: i.asked, said: i.said, grams: i.grams, count: i.count, exact: i.exact, confidence: i.confidence, hidden: i.hidden }, food), swapped: true, key: x.key } : x)));
+  await trayWrite;
+  const now = state.tray.find((x) => x.key === i.key) || i;
+  // A weight you already typed stays when only the food was wrong.
+  const kept = (next) => (now.byWeight && next.byWeight && amountChanged(now) ? { ...next, qty: Math.round(d.itemGrams(now)) } : next);
+  await saveTray(state.tray.map((x) => (x.key === i.key ? { ...kept(guessItem({ kind: i.estimate, name: i.asked, said: i.said, grams: i.grams, count: i.count, exact: i.exact, confidence: i.confidence, hidden: i.hidden }, food)), swapped: true, key: x.key } : x)));
 }
 
 // Choose a food from every source. Used when a photo match is wrong or missing.
@@ -508,18 +563,20 @@ function guessItem(f, food) {
   const byWeight = !menu && g >= 0 && grams > 0;
   const by = byWeight && !f.exact ? d.portionFactor(state.lessons, f.kind, f.name, food.id) : 1;
   const count = f.count > 0 ? Math.min(50, f.count) : f.amount?.n > 0 && !f.amount.unit ? f.amount.n : 1;
-  const start = byWeight ? Math.round(grams * by) : Math.round(count * 100) / 100;
+  const usual = !byWeight && f.kind === 'photo' ? d.usualCount(state.lessons, f.kind, f.name, food.id) : undefined;
+  const start = byWeight ? Math.round(grams * by) : usual ?? Math.round(count * 100) / 100;
   const hidden = f.hidden?.length ? `may include ${f.hidden.slice(0, 3).join(', ')}` : '';
   return toItem(food, byWeight ? g : 0, start, {
     estimate: f.kind, byWeight, asked: f.name, said: f.said, grams, count, exact: f.exact, shown: start, confidence: f.confidence, hidden: f.hidden,
-    guess: [f.kind === 'said' ? `“${f.said || f.name}”` : `photo: ${f.name}${f.confidence ? `, ${Math.round(f.confidence * 100)}% sure` : ''}`, by === 1 ? '' : `${by > 1 ? 'raised' : 'lowered'} from ${Math.round(grams)} g, going by your corrections`, hidden].filter(Boolean).join(' · '),
+    guess: [f.kind === 'said' ? `“${f.said || f.name}”` : `photo: ${f.name}${f.confidence ? `, ${Math.round(f.confidence * 100)}% sure` : ''}`, by === 1 ? '' : `${by > 1 ? 'raised' : 'lowered'} from ${Math.round(grams)} g, going by your corrections`, usual ? 'the amount you set last time' : '', hidden].filter(Boolean).join(' · '),
   });
 }
+const localFood = async (id) => [...state.foods, ...state.entries.map((e) => e.food), ...await genericFoods()].find((x) => x.id === id) || null;
 // The food you swapped in last time, if you've corrected this one before.
 async function taughtFood(f) {
   const pick = d.lessonFor(state.lessons, f.kind, f.name)?.pick;
   if (!pick) return null;
-  if (!d.isRemote(pick)) return [...state.foods, ...state.entries.map((e) => e.food), ...await genericFoods()].find((x) => x.id === pick.id) || null;
+  if (!d.isRemote(pick)) return localFood(pick.id);
   if (stale([pick]).length) { try { await fetchDetails([pick]); } catch { return null; } }
   return details.has(pick.id) ? d.fillFood(pick, details) : null;
 }
@@ -1450,12 +1507,47 @@ function wireBackup() {
 // ---- What the app has learned from your corrections ----
 function drawLessons() {
   const count = state.lessons.length;
-  $('lessons').replaceChildren(...(count ? [el('span', { className: 'small', textContent: `Learned from your corrections: ${count} food${count === 1 ? '' : 's'}` }), button('Forget', async () => {
-    if (!confirm('Forget everything learned from your corrections? Your diary stays as it is.')) return;
-    await store.set('lessons', []);
-    await load();
-    drawLessons();
-  })] : []));
+  $('lessons').replaceChildren(...(count ? [el('span', { className: 'small', textContent: `Learned from your corrections: ${count} food${count === 1 ? '' : 's'}` }), button('Show', () => showLessons(), 'quiet', 'Show what was learned from your corrections')] : []));
+}
+async function forget(lessons) {
+  await store.set('lessons', lessons);
+  await store.set('dirty', Date.now());
+  await load();
+  drawLessons();
+}
+// Every correction in plain words, each with its own way out.
+async function showLessons(refresh = true) {
+  const list = el('div');
+  const foodOf = async (l) => (d.isRemote({ id: l.foodId }) ? details.get(l.foodId) : await localFood(l.foodId));
+  const line = async (l) => {
+    const food = await foodOf(l);
+    const label = l.label || l.pick?.typed || food?.name || l.name;
+    const title = label[0].toUpperCase() + label.slice(1);
+    const by = d.portionFactor([l], l.kind, l.name, l.foodId);
+    const facts = [
+      l.pick ? `Uses ${food ? `“${food.name}”` : 'the food you swapped in'}` : '',
+      l.last ? `Last time: guessed ${l.last[0]} g, you set ${l.last[1]} g` : '',
+      l.logs.length ? (by === 1 ? 'Weight guesses stay as they are' : `Weight guesses go ${by > 1 ? 'up' : 'down'} about ${Math.round(Math.abs(by - 1) * 100)}%`) : '',
+      l.amount ? `Starts at ${food ? d.amountText({ food, unit: 0, qty: l.amount }) : `${l.amount} serving${l.amount === 1 ? '' : 's'}`}` : '',
+    ].filter(Boolean);
+    return el('div', { className: 'pair lesson' }, el('div', {}, el('span', title), l.kind === 'said' ? el('span', { className: 'small', textContent: 'From Describe' }) : null, facts.map((t) => el('span', { className: 'small', textContent: t }))),
+      button('×', async () => {
+        if (!confirm(`Forget what was learned about ${title}?`)) return;
+        await forget(state.lessons.filter((x) => !(x.kind === l.kind && x.name === l.name)));
+        if (state.lessons.length) showLessons(false); else $('sheet').close();
+      }, 'round quiet', `Forget ${title}`));
+  };
+  const remote = state.lessons.filter((l) => d.isRemote({ id: l.foodId })).map((l) => ({ id: l.foodId, typed: l.pick?.typed }));
+  const fillIn = async () => list.replaceChildren(...await Promise.all(state.lessons.map(line)));
+  await fillIn();
+  sheet('Your corrections', el('p', { className: 'small', textContent: 'What the app changes in its next guess for each food. Weights move partway toward yours at first, and closer each time you correct them.' }), list, remote.length ? credit() : null,
+    button('Forget all', async () => {
+      if (!confirm('Forget everything learned from your corrections? Your diary stays as it is.')) return;
+      await forget([]);
+      $('sheet').close();
+    }, 'danger wide'));
+  // Restaurant names aren't kept on the phone, so fill them in once they arrive.
+  if (refresh && stale(remote).length) { try { await fetchDetails(stale(remote)); if (list.isConnected) await fillIn(); } catch { /* shown without their names */ } }
 }
 
 // ---- Screens ----

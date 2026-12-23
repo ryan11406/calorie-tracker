@@ -238,6 +238,14 @@ dialog .wide + .wide { margin-top:10px; }
 @media (max-width:360px) { #tools { gap:4px; } #tools button { font-size:.65rem; } }
 #lessons:empty { display:none; }
 #lessons { margin-top:10px; }
+.lesson { padding:10px 0; }
+.lesson .small { display:block; }
+.ing > .item { border-top:0; padding:0; }
+.ing .unit { flex:0 1 auto; min-width:44px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ing .row > .round { margin-left:auto; }
+.learns { margin:8px 0 0; color:var(--link); }
+dialog .lesson + .lesson { border-top:1px solid var(--line); }
+#sheet .ing + .preview, #sheet .lesson:last-child { margin-bottom:12px; }
 #tool-restaurant .fits { margin-top:10px; }
 .label-photo { max-height:36vh; margin:0 0 12px; overflow:auto; border-radius:12px; }
 .label-photo img { display:block; width:100%; }

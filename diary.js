@@ -508,6 +508,11 @@ export function portionFactor(lessons, kind, name, foodId) {
   const by = Math.exp(logs.reduce((a, b) => a + b, 0) / (logs.length + 1));
   return Math.abs(by - 1) < 0.04 ? 1 : Math.min(3, Math.max(1 / 3, by));
 }
+// A photo gives a weight, never a count. For foods counted in servings, start from the number you set last time.
+export function usualCount(lessons, kind, name, foodId) {
+  const own = lessonFor(lessons, kind, name);
+  return own?.foodId === foodId ? own.amount : undefined;
+}
 // item is a logged guess: what was asked for, the weight first guessed, the weight shown, and what you ended up with.
 export function learn(lessons, item) {
   const { estimate: kind, asked: name, grams, shown, exact, swapped, byWeight, food } = item;
@@ -517,11 +522,16 @@ export function learn(lessons, item) {
   const touched = Math.abs(final - shown) > 0.5;
   // Leaving a guess alone only counts once you've corrected that food before.
   const counts = byWeight && !exact && grams > 0 && final > 0 && (touched || old.logs.length > 0);
-  if (!counts && !swapped) return lessons;
+  const had = item.qty * (food.servings[item.unit]?.factor ?? 1) / food.servings[0].factor;
+  const counted = kind === 'photo' && !byWeight && !exact && !food.waiting && had > 0 && Math.abs(had - shown) > 0.005;
+  if (!counts && !counted && !swapped) return lessons;
   const logs = counts ? [...old.logs, Math.round(Math.max(-1.4, Math.min(1.4, Math.log(final / grams))) * 1000) / 1000].slice(-6) : old.logs;
   // FatSecret foods are kept by ID alone, like everywhere else.
   const pick = swapped ? { id: food.id, ...(isRemote(food) ? { typed: food.typed || name } : {}) } : old.pick;
-  return [{ ...old, logs, foodId: food.id, ...(pick ? { pick } : {}) }, ...lessons.filter((l) => l !== old)].slice(0, 300);
+  const { amount: was, last: before, ...rest } = old;
+  const amount = counted ? Math.round(had * 100) / 100 : old.foodId === food.id ? was : undefined;
+  const last = counts && touched ? [Math.round(grams), Math.round(final)] : before;
+  return [{ ...rest, label: name, logs, foodId: food.id, ...(pick ? { pick } : {}), ...(amount ? { amount } : {}), ...(last ? { last } : {}) }, ...lessons.filter((l) => l !== old)].slice(0, 300);
 }
 
 // A label's calories should be close to what its protein, carbs and fat add up to.

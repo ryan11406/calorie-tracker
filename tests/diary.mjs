@@ -143,7 +143,8 @@ test('FatSecret foods get grams, and missing nutrients stay missing', () => {
 
 test('only the ID, your words and your amount of a FatSecret food are saved', () => {
   const f = { ...d.fromFatSecret(fsFood), typed: 'my bowl' };
-  const e = d.makeEntry(f, 1, 2, '2026-12-21', 'Lunch');
+  // Fixed ID and time: a real one can contain 800 by chance.
+  const e = d.makeEntry(f, 1, 2, '2026-12-21', 'Lunch', 'id', 1);
   const saved = JSON.stringify(d.stripItem(e));
   for (const secret of ['TEST', 'Bowl', '1/2 bowl', '800', 'kcal', 'nutrients']) assert.ok(!saved.includes(secret), secret);
   const stub = JSON.parse(saved);
@@ -347,6 +348,29 @@ test('corrections stick: the next guess moves toward yours, and a swapped food i
   assert.deepEqual(d.lessonFor(swapped, 'photo', 'white rice').pick, { id: 'fs-9', typed: 'White rice' });
   assert.ok(!JSON.stringify(swapped).includes('SECRET'));
   assert.deepEqual(d.learn([], { food: rice, unit: 0, qty: 1 }), [], 'foods you picked yourself teach nothing');
+});
+
+test('a changed count is where the next photo of that food starts', () => {
+  const taco = { id: 'fs-7', name: 'SECRET', servings: [{ label: '1 taco', factor: 1 }, { label: 'g', factor: 0.01 }], nutrients: { kcal: 190 } };
+  const item = (qty, more = {}) => ({ estimate: 'photo', asked: 'Beef taco', grams: 90, shown: 1, count: 1, byWeight: false, food: taco, unit: 0, qty, ...more });
+  assert.deepEqual(d.learn([], item(1)), [], 'an unchanged count teaches nothing');
+  const l = d.learn([], item(3));
+  assert.equal(d.usualCount(l, 'photo', 'beef tacos', 'fs-7'), 3);
+  assert.equal(d.usualCount(l, 'photo', 'beef taco', 'fs-8'), undefined, 'only for the same food');
+  assert.equal(d.portionFactor(l, 'photo', 'beef taco', 'fs-7'), 1, 'a count never changes weights');
+  assert.equal(d.usualCount(d.learn([], item(150, { unit: 1 })), 'photo', 'beef taco', 'fs-7'), 1.5, 'entered in grams');
+  assert.equal(d.learn(l, item(3, { shown: 3 })), l, 'agreeing changes nothing');
+  assert.equal(d.usualCount(d.learn(l, item(1, { shown: 3 })), 'photo', 'beef taco', 'fs-7'), 1);
+  assert.deepEqual(d.learn([], item(3, { estimate: 'said' })), [], 'a count you said is not a guess');
+  assert.deepEqual(d.learn([], item(200, { food: { ...taco, waiting: true } })), [], 'nothing is learned without the food’s details');
+  assert.ok(!JSON.stringify(l).includes('SECRET'));
+});
+
+test('a correction keeps the words and weights needed to show it', () => {
+  const rice = d.fromGeneric(['r', 'Rice, white, cooked', [130, 3, 28, 0.3], []]);
+  const [l] = d.learn([], { estimate: 'photo', asked: 'White rice', grams: 150, shown: 150, byWeight: true, food: rice, unit: d.gramUnit(rice), qty: 220 });
+  assert.equal(l.label, 'White rice');
+  assert.deepEqual(l.last, [150, 220]);
 });
 
 test('a misread label is noticed, and an ordinary one is not', () => {
