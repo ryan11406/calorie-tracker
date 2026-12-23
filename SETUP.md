@@ -49,3 +49,10 @@ First, open the Google Health app on your iPhone, check your Fitbit Air syncs, a
 8. In the app, tap **Sign in with Google**, then **Copy sign-in link**, and paste it into Safari.
 9. On the "Google hasn't verified this app" screen, tap **Advanced**, then continue. Allow all three.
 10. Return to the app and tap **Sync now**.
+
+## 7. Geoapify (restaurants near you)
+Near me works without this, using a free volunteer-run map server that is often busy. A free key makes it dependable.
+
+1. Sign up at https://myprojects.geoapify.com. No card is needed.
+2. Create a project, open **API Keys**, and copy the key.
+3. Add secret `GEOAPIFY_KEY`.

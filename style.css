@@ -271,3 +271,8 @@ dialog .lesson + .lesson { border-top:1px solid var(--line); }
 dialog .button.wide { margin-bottom:10px; background:var(--accent); color:var(--on); font-size:1rem; }
 #tool-restaurant .chip[aria-pressed="true"] { color:var(--on); }
 dialog .pair > span:first-child { padding:9px 0; }
+#tool-restaurant .near-me { margin-bottom:12px; }
+.near { padding:8px 0; }
+.near .button { flex:none; padding:10px 14px; text-decoration:none; }
+#results .near .pair + .pair { border-top:0; }
+#results > .wide { margin:8px 0; }

@@ -1049,6 +1049,8 @@ let dining = false;
 let chain = null;
 // On a menu, show only what fits the rest of the day.
 let onlyFits = false;
+// Set while showing what to order near you. Nothing in it is saved.
+let near = null;
 const myChains = async () => (await store.get('chains')) || [];
 const say = (text) => el('p', { className: 'small', textContent: text });
 
@@ -1217,12 +1219,143 @@ async function drawChains() {
     const fits = left && left.kcal >= 50 ? button(`Only what fits: ${whole(left.kcal)} cal left`, () => { onlyFits = !onlyFits; drawChains(); drawFinder(); }, 'chip') : null;
     fits?.setAttribute('aria-pressed', String(onlyFits));
     if (!fits) onlyFits = false;
-    box.replaceChildren(el('div', { className: 'pair' }, el('h2', chain), button('All restaurants', () => pickChain(null))), ...(fits ? [el('div', { className: 'chips fits' }, fits)] : []));
+    box.replaceChildren(el('div', { className: 'pair' }, el('h2', chain), button(near ? 'Near me' : 'All restaurants', () => pickChain(null))), ...(fits ? [el('div', { className: 'chips fits' }, fits)] : []));
+    return;
+  }
+  if (near) {
+    const miles = [1, 3, 5, 10].map((n) => {
+      const b = button(`${n} mi`, () => { near = { ...near, miles: n, places: null, more: 0, finding: null, loading: null }; drawChains(); drawFinder(); }, 'chip');
+      b.setAttribute('aria-pressed', String(near.miles === n));
+      return b;
+    });
+    const whole = [[false, `For ${meal.toLowerCase()}`], [true, 'All I have left']].map(([all, text]) => {
+      const b = button(text, () => { near.all = all; drawChains(); drawFinder(); }, 'chip');
+      b.setAttribute('aria-pressed', String(near.all === all));
+      return b;
+    });
+    box.replaceChildren(el('div', { className: 'pair' }, el('h2', 'Near me'), button('All restaurants', () => { near = null; drawChains(); drawFinder(); })),
+      el('div', { className: 'chips fits', role: 'group', ariaLabel: 'Distance' }, miles), el('div', { className: 'chips fits', role: 'group', ariaLabel: 'Amount' }, whole));
     return;
   }
   const own = await myChains();
+  // Something else may have been opened meanwhile.
+  if (near || chain) return;
   const names = [...own, ...d.CHAINS.filter((c) => !own.some((m) => m.toLowerCase() === c.toLowerCase()))];
-  box.replaceChildren(el('div', { className: 'chips' }, names.map((c) => button(c, () => pickChain(c), 'chip'))));
+  box.replaceChildren(button('What fits near me', startNear, 'wide near-me'), el('div', { className: 'chips' }, names.map((c) => button(c, () => pickChain(c), 'chip'))));
+}
+
+// ---- Near me: what to order at restaurants around you ----
+function startNear() {
+  near = { miles: 3, all: false, places: null, menus: new Map(), more: 0 };
+  $('find').value = '';
+  drawChains();
+  drawFinder();
+}
+const whereAmI = () => new Promise((ok, no) => {
+  if (!navigator.geolocation) { no(new Error('This phone didn’t offer a location.')); return; }
+  navigator.geolocation.getCurrentPosition(({ coords }) => ok({ lat: coords.latitude, lon: coords.longitude }),
+    (e) => no(new Error(e.code === 1 ? 'Location is off for this app. On your iPhone, go to Settings, Privacy & Security, Location Services, then Safari Websites, and choose While Using. Then try again.' : 'Couldn’t find where you are. Try again in a moment.')),
+    { timeout: 20000, maximumAge: 300000 });
+});
+// Menus come a few at a time. One that fails is left out unless they all do.
+async function loadMenus(chains, menus, step) {
+  const queue = chains.filter((c) => !menus.has(c.chain));
+  let why;
+  let done = chains.length - queue.length;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let c; (c = queue.shift());) {
+      try { menus.set(c.chain, (await online(c.chain, { many: true })).filter((f) => d.sameChain(f.brand_name, c.chain))); } catch (e) { why ??= e; }
+      step(++done);
+    }
+  }));
+  if (why && !chains.some((c) => menus.has(c.chain))) throw why;
+}
+// Puts an order on your plate, in the serving its calories were quoted for.
+async function trayOrder(order) {
+  const foods = [...new Set(order.parts)].map((p) => ({ id: 'fs-' + p.f.food_id, typed: order.chain, source: 'fatsecret' }));
+  try { const old = stale(foods); if (old.length) await fetchDetails(old); } catch (e) { toast(e.message); return; }
+  const items = [...new Set(order.parts)].flatMap((p, i) => {
+    if (!details.has(foods[i].id)) return [];
+    const food = d.fillFood(foods[i], details);
+    const off = (s) => Math.abs((food.nutrients.kcal || 0) * s.factor - p.kcal);
+    const unit = food.servings.reduce((best, s, n) => (!/^(g|oz)$/.test(s.label) && off(s) < off(food.servings[best]) ? n : best), 0);
+    return [toItem(food, unit, order.parts.filter((x) => x === p).length)];
+  });
+  if (!items.length) { toast('fatsecret has no details for that one.'); return; }
+  await saveTray([...state.tray, ...items]);
+  await drawFinder();
+}
+function orderRow(order) {
+  const foods = [...new Set(order.parts)];
+  const count = (p) => order.parts.filter((x) => x === p).length;
+  const name = foods.map((p) => (count(p) > 1 ? `${count(p)} × ` : '') + p.name).join(' + ');
+  const open = () => {
+    if (order.parts.length === 1) { addFood({ id: 'fs-' + foods[0].f.food_id, name: `${order.chain} · ${name}`, typed: order.chain, source: 'fatsecret' }); return; }
+    sheet(order.chain, foods.map((p) => row(`${count(p) > 1 ? `${count(p)} × ` : ''}${p.name}`, `${whole(p.kcal * count(p))} cal`, p.per)),
+      el('div', { className: 'preview' }, el('strong', `${whole(order.kcal)} cal`), el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', `${whole(order[k])} g`))))),
+      button('Put on plate', async () => { $('sheet').close(); await trayOrder(order); }, 'wide'));
+  };
+  return el('div', { className: 'pair' },
+    el('button', { type: 'button', className: 'item', onclick: open }, el('span', {}, name, el('span', { className: 'small', textContent: `${whole(order.kcal)} cal · ${whole(order.protein)} g protein · ${whole(order.carbs)} carbs · ${whole(order.fat)} fat` }))),
+    button('+', async (e) => { const b = e.currentTarget; b.disabled = true; await trayOrder(order); b.disabled = false; }, 'round quiet', `Put ${name} on your plate`));
+}
+// The screen can redraw while these run, so the one already going is shared.
+const locate = (mine) => (mine.finding ??= (async () => {
+  const here = await whereAmI();
+  const round = (n) => Math.round(n * 1000) / 1000;
+  const { places, source } = await api('/nearby', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lat: round(here.lat), lon: round(here.lon), miles: mine.miles }) });
+  Object.assign(mine, { here, at: Date.now(), places, source });
+})().finally(() => { mine.finding = null; }));
+async function drawNear(run, out) {
+  const mine = near;
+  const targets = targetsFor(date);
+  if (!targets?.kcal) { out.replaceChildren(say('Set your targets in Settings first, then this shows what fits.')); return; }
+  const { left, aim: forMeal, later, covered } = d.mealAim(targets, dayEntries(), meal, date === localDate() ? new Date().getHours() : 0, state.tray);
+  if (left.kcal < 50) { out.replaceChildren(say('You’re about at your calories for the day, so there’s nothing to suggest.')); return; }
+  if (covered && !mine.all) { out.replaceChildren(say(`What you have already covers ${meal.toLowerCase()}. Tap All I have left to see more.`)); return; }
+  const aim = mine.all ? left : forMeal;
+  const again = (e) => out.replaceChildren(say(e.message), button('Try again', () => { out.replaceChildren(); drawFinder(); }, 'quiet wide'));
+  const own = await myChains();
+  // Half an hour on, you may be somewhere else.
+  if (!mine.places || Date.now() - mine.at > 1800000) {
+    out.replaceChildren(say('Finding restaurants near you…'));
+    try { await locate(mine); } catch (e) { if (run === finderRun) again(e); return; }
+    if (run !== finderRun) return;
+  }
+  const { chains, others } = d.nearbyChains(mine.places, mine.here, own);
+  const inside = chains.filter((c) => c.miles <= mine.miles + 0.1);
+  if (!inside.length) { out.replaceChildren(say(`No restaurants with published nutrition within ${mine.miles} mi.${mine.miles < 10 ? ' Try a longer distance.' : ''}`)); return; }
+  const some = inside.slice(0, 12 + mine.more);
+  if (some.some((c) => !mine.menus.has(c.chain))) {
+    const line = say('Checking menus…');
+    if (!mine.more) out.replaceChildren(line); else out.lastChild?.replaceWith(line);
+    mine.step = (n) => { line.textContent = `Checking menus, ${n} of ${some.length}…`; };
+    try { await (mine.loading ??= loadMenus(some, mine.menus, (n) => mine.step(n)).finally(() => { mine.loading = null; })); } catch (e) { if (run === finderRun) again(e); return; }
+  }
+  await still();
+  if (run !== finderRun) return;
+  // A meal can run a little past its share, but never past the day.
+  const cap = Math.min(left.kcal, mine.all ? left.kcal : aim.kcal * 1.15);
+  const rows = some.map((c) => {
+    const items = (mine.menus.get(c.chain) || []).map((f) => ({ f, name: f.food_name, ...menuFacts(f) }));
+    items.forEach(({ f }) => lastResults.set('fs-' + f.food_id, f));
+    return { ...c, picks: d.orders(items, aim, cap, { chain: c.chain }).map((p) => ({ ...p, chain: c.chain })) };
+  }).filter((c) => c.picks.length);
+  // Best fit leads. Closer places and ones you already use get a small push.
+  const rank = (c) => c.picks[0].score - Math.min(c.miles, 10) * 0.02 + (c.mine ? 0.05 : 0);
+  rows.sort((a, b) => rank(b) - rank(a));
+  const room = later.filter((m) => m !== 'Snacks').map((m) => m.toLowerCase()).join(' and ');
+  const head = `${mine.all ? `${whole(aim.kcal)} cal` : `About ${whole(aim.kcal)} cal`}${aim.protein >= 5 ? ` and ${whole(aim.protein)} g protein` : ''}${mine.all ? ' left today' : ` for ${meal.toLowerCase()}`}${!mine.all && room ? `, leaving room for ${room}` : ''}. Best fit first.`;
+  const link = (href, textContent) => el('a', { href, textContent, rel: 'noreferrer', target: '_blank' });
+  out.replaceChildren(say(head), ...rows.map((c) => el('div', { className: 'near' },
+    el('div', { className: 'pair' },
+      el('button', { type: 'button', className: 'item', ariaLabel: `${c.chain} menu`, onclick: () => { onlyFits = true; pickChain(c.chain); } }, el('span', {}, el('b', c.chain), el('span', { className: 'small', textContent: [`${c.miles < 0.1 ? 'under 0.1' : c.miles.toFixed(1)} mi`, c.address].filter(Boolean).join(' · ') }))),
+      Object.assign(link(`https://maps.apple.com/?${new URLSearchParams({ q: c.chain, ll: `${c.lat},${c.lon}` })}`, 'Map'), { className: 'button quiet', ariaLabel: `${c.chain} in Maps` })),
+    c.picks.map(orderRow))),
+  ...(rows.length ? [] : [say('Nothing on these menus fits. Try a longer distance, or All I have left.')]),
+  ...(inside.length > some.length ? [button(`Check ${Math.min(12, inside.length - some.length)} more places`, () => { mine.more += 12; drawFinder(); }, 'quiet wide')] : []),
+  el('p', { className: 'small' }, `Only places with published nutrition are shown.${others ? ` ${others} other${others === 1 ? '' : 's'} nearby can’t be checked.` : ''} Check hours in Maps. Places © `, link('https://www.openstreetmap.org/copyright', 'OpenStreetMap'), ...(mine.source === 'geoapify' ? [', ', link('https://www.geoapify.com/', 'Powered by Geoapify')] : []), '.'), credit());
+  settle(out);
 }
 async function pickChain(name) {
   chain = name;
@@ -1247,10 +1380,10 @@ async function drawFinder() {
   watcher?.disconnect();
   if (dining) {
     $('tool-restaurant').hidden = !chain && !!q;
-    $('results').parentElement.hidden = !chain && !q;
-    if (!chain && !q) { out.replaceChildren(); return; }
+    $('results').parentElement.hidden = !chain && !q && !near;
+    if (!chain && !q && !near) { out.replaceChildren(); return; }
     if (!(await connected())) { out.replaceChildren(say('Connect your helper in Settings to search restaurants.')); return; }
-    try { await (chain ? showMenu(q, run, out) : searchRestaurants(q, run, out)); } catch (e) { if (run === finderRun) out.replaceChildren(say(e.message)); }
+    try { await (chain ? showMenu(q, run, out) : q ? searchRestaurants(q, run, out) : drawNear(run, out)); } catch (e) { if (run === finderRun) out.replaceChildren(say(e.message)); }
     return;
   }
   $('results').parentElement.hidden = false;
@@ -1299,7 +1432,9 @@ async function drawFits(run, out) {
     : `${whole(left.kcal)} cal${left.protein >= 5 ? ` and ${whole(left.protein)} g protein` : ''} left. These fit, best first.`;
   const plus = (items) => async () => { await trayAdd(...items.map((i) => toItem(i.food, i.unit, i.qty, { serving: i.serving }))); drawFinder(); };
   const about = (r, amount) => [amount, `${whole(r.kcal)} cal`, `${whole(r.protein)} g protein`].join(' · ');
-  out.replaceChildren(say(head), ...rows.map((r) => (r.meal
+  const nearMe = (await connected()) && left.kcal >= 50 ? [button('Restaurants near me', () => { openTool('restaurant'); startNear(); }, 'quiet wide')] : [];
+  if (run !== finderRun) return;
+  out.replaceChildren(...nearMe, say(head), ...rows.map((r) => (r.meal
     ? el('div', { className: 'pair' }, el('button', { type: 'button', className: 'item', onclick: () => mealSheet(r.meal) }, el('span', {}, r.meal.name, el('span', { className: 'small', textContent: about(r, `${r.items.length} foods`) }))), button('+', plus(r.items), 'round quiet', `Put ${r.meal.name} on your plate`))
     : foodRow(r.items[0].food, about(r, d.amountText(r.items[0])), plus(r.items)))));
 }
@@ -1775,7 +1910,7 @@ export function openTool(name) {
   dining = name === 'restaurant';
   if (name === 'describe') $('describe-text').focus();
   if (name === 'photo') drawLessons();
-  if (dining || was) { chain = null; onlyFits = false; drawChains(); drawFinder(); }
+  if (dining || was) { chain = near = null; onlyFits = false; drawChains(); drawFinder(); }
 }
 
 export function showTab(name) {
@@ -1809,7 +1944,7 @@ export async function start(callHelper) {
   $('water-8').onclick = () => addWater(8);
   $('water-16').onclick = () => addWater(16);
   $('water-undo').onclick = undoWater;
-  $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; drawFinder(); drawTray(); }, 'chip')));
+  $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; if (near) drawChains(); drawFinder(); drawTray(); }, 'chip')));
   for (const b of $('tools').children) if (b.dataset.tool !== 'barcode') b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
   watchFinger();
   // The keyboard's return key puts the keyboard away. Its label says so.

@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['GET', '/weight?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/nearby'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['GET', '/weight?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -352,4 +352,39 @@ test('a label is only accepted when its calories could be read', async () => {
   await answering({ numbers: { kcal: null } }, async (sent) => { assert.equal((await send()).status, 422); assert.equal(sent.length, 2, 'looks twice'); });
   await answering({ numbers: { protein: 10 } }, async () => assert.match((await (await send()).json()).error, /calories/));
   assert.equal((await call(env, '/label', { method: 'POST', body: '{}' })).status, 400);
+});
+
+test('nearby places use Geoapify with a key, else OpenStreetMap, and only a rounded location leaves', async () => {
+  const ask = (env, body = { lat: 34.052235, lon: -118.243683, miles: 3 }) => call(env, '/nearby', { method: 'POST', body: JSON.stringify(body) });
+  const seen = [];
+  let down = false;
+  await withFetch(async (url, init) => {
+    seen.push({ url: String(url), body: String(init?.body || ''), agent: init?.headers?.['User-Agent'] });
+    if (String(url).includes('geoapify')) {
+      if (down) return new Response('{}', { status: 500 });
+      return Response.json({ features: String(url).includes('name=Costco') ? [{ properties: { name: 'Costco', lat: 34.1, lon: -118.2 } }] : [{ properties: { name: 'Taco Bell #12', lat: 34.05, lon: -118.24, housenumber: '1', street: 'Main St', datasource: { raw: { brand: 'Taco Bell' } } } }, { properties: { lat: 1, lon: 1 } }] });
+    }
+    return Response.json({ elements: [{ type: 'way', center: { lat: 34.06, lon: -118.25 }, tags: { brand: 'Subway', name: 'Subway' } }] });
+  }, async () => {
+    const keyed = makeEnv({ GEOAPIFY_KEY: 'secret-key' });
+    const got = await (await ask(keyed)).json();
+    assert.equal(got.source, 'geoapify');
+    assert.deepEqual(got.places.map((p) => [p.name, p.chain, p.address]), [['Taco Bell', true, '1 Main St'], ['Costco', false, '']]);
+    down = true;
+    assert.equal((await (await ask(keyed)).json()).source, 'osm');
+    seen.length = 0;
+    const free = await (await ask(makeEnv())).json();
+    assert.deepEqual(free, { source: 'osm', places: [{ name: 'Subway', chain: true, lat: 34.06, lon: -118.25, address: '' }] });
+    assert.ok(seen[0].body.includes('34.052%2C-118.244') && !seen[0].body.includes('34.0522') && seen[0].agent.includes('github.com'), seen[0].body);
+    for (const bad of [{}, { lat: 'x', lon: 1, miles: 3 }, { lat: 34, lon: -118, miles: 500 }]) assert.equal((await ask(makeEnv(), bad)).status, 400);
+  });
+  await withFetch(async () => new Response('The server is currently overloaded.', { status: 200 }), async () => {
+    const res = await ask(makeEnv());
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /busy/);
+  });
+  await withFetch(async (url) => { throw new Error(`failed ${url}`); }, async () => {
+    const text = await (await ask(makeEnv({ GEOAPIFY_KEY: 'secret-key' }))).text();
+    assert.ok(!text.includes('secret-key'), text);
+  });
 });

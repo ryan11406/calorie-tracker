@@ -338,6 +338,33 @@ export function chainsLike(query, extra = []) {
   return q.length < 2 ? [] : [...extra, ...RESTAURANTS].filter((c) => plain(c).includes(q) && !seen.has(plain(c)) && seen.add(plain(c))).sort((a, b) => plain(a).indexOf(q) - plain(b).indexOf(q)).slice(0, 4);
 }
 
+// The chain a map listing belongs to. Whole words only, so "Cavalli Pizza" isn't Cava.
+export function chainAt(name, extra = []) {
+  const words = String(name || '').toLowerCase().replace(/^the /, '').replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const starts = new Set(words.map((_, i) => words.slice(0, i + 1).join('')));
+  return [...extra, ...RESTAURANTS].filter((c) => starts.has(plain(c))).sort((a, b) => plain(b).length - plain(a).length)[0] || null;
+}
+export function milesBetween(a, b) {
+  const rad = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+  return 7917.5 * Math.asin(Math.sqrt(h));
+}
+// One row per chain, at its nearest spot. The ones you use come first, then known chains, then other brands.
+export function nearbyChains(places, here, own = []) {
+  const best = new Map();
+  const others = new Set();
+  for (const p of places) {
+    const known = chainAt(p.name, own);
+    const chain = known || (p.chain ? p.name : null);
+    if (!chain) { others.add(plain(p.name)); continue; }
+    const miles = milesBetween(here, p);
+    const mine = own.some((c) => plain(c) === plain(chain));
+    if (!(best.get(plain(chain))?.miles <= miles)) best.set(plain(chain), { chain, miles, mine, known: !!known, lat: p.lat, lon: p.lon, address: p.address || '' });
+  }
+  const order = (p) => (p.mine ? 0 : p.known ? 100 : 200) + p.miles;
+  return { chains: [...best.values()].sort((a, b) => order(a) - order(b)), others: others.size };
+}
+
 // How well a food fits what was typed, whatever list it came from. Higher is better.
 export function relevance(query, { name, brand = '', boost = 0 }) {
   const split = (text) => text.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
@@ -560,6 +587,68 @@ export function fitting({ entries = [], foods = [], meals = [], simple = [], mea
   for (const f of foods) if (!f.waiting && !seen.has(f.id) && (f.favorite || f.source.startsWith('My '))) { seen.add(f.id); add({ food: f }, [one(f)], f.favorite ? 0.6 : 0.4); }
   for (const [food, count] of simple) if (!seen.has(food.id)) add({ food }, [one(food, count)], 0);
   return out.sort((a, b) => b.score - a.score || a.kcal - b.kcal);
+}
+
+// ---- Eating out nearby: what to order for what's left of the day ----
+const SHARE = { Breakfast: 25, Lunch: 30, Dinner: 35, Snacks: 10 };
+const OVER_BY = { Breakfast: 11, Lunch: 15, Dinner: 24 };
+const MACRO_KEYS = ['protein', 'carbs', 'fat'];
+// Splits what's left between this meal and the ones still to come. A meal already logged, or whose time has passed, gets none.
+export function mealAim(target, entries, meal, hour, plate = []) {
+  const all = [...entries.map((e) => ({ ...e })), ...plate.map((i) => ({ ...i, meal }))];
+  const { sum } = totals(all);
+  const had = totals(all.filter((e) => e.meal === meal)).sum;
+  const logged = new Set(entries.map((e) => e.meal));
+  const later = MEALS.filter((m) => m !== meal && !logged.has(m) && (m === 'Snacks' || (hour < OVER_BY[m] && (meal === 'Snacks' || MEALS.indexOf(m) > MEALS.indexOf(meal)))));
+  const share = SHARE[meal] / (SHARE[meal] + later.reduce((t, m) => t + SHARE[m], 0));
+  const left = {};
+  const aim = {};
+  for (const k of ['kcal', ...MACRO_KEYS]) {
+    if (!(target[k] > 0)) continue;
+    left[k] = Math.max(0, target[k] - (sum[k] || 0));
+    aim[k] = Math.max(0, Math.min(left[k], share * (left[k] + (had[k] || 0)) - (had[k] || 0)));
+  }
+  // Whether what you've had already covers this meal.
+  return { left, aim, later, covered: had.kcal > 0 && aim.kcal < 100 };
+}
+
+const NOT_A_MEAL = /\b(sauces?|dressing|vinaigrette|ketchup|mustard|mayo(nnaise)?|dip|syrup|creamer|butter|packet|coke|cola|pepsi|sprite|fanta|dr\.? pepper|root beer|soda|lemonade|iced? tea|tea|coffee|latte|mocha|cappuccino|macchiato|americano|espresso|frappe|frappuccino|cold brew|juice|water|milk|shakes?|milkshake|smoothie|slush|slurpee|freeze|icee|refresher|beer|wine|margarita)\b/i;
+const BY_THE_PIECE = /\b(tacos?|slices?|pizza|sliders?)\b/i;
+// FatSecret files Costco's groceries under the same brand as its food court.
+const FOOD_COURT = /pizza|hot dog|chicken bake|salad|sandwich|wrap|rotisserie|roast beef|brisket|turkey|bowl|calzone/i;
+const bare = (name) => String(name).toLowerCase().replace(/\(.*?\)/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+
+// The best few orders at one place: a single item, two of a small one, or a pair. items: { name, per, kcal, protein, carbs, fat }.
+export function orders(items, aim, cap, { count = 2, chain = '' } = {}) {
+  if (!(aim.kcal >= 50)) return [];
+  const menu = items.filter((i) => i.kcal >= 40 && i.kcal <= cap && !/^\d+(\.\d+)?\s?(g|ml|oz|fl oz)$/.test(i.per || '') && !NOT_A_MEAL.test(i.name) && (plain(chain) !== 'costco' || FOOD_COURT.test(i.name)));
+  const rate = (parts) => {
+    const n = Object.fromEntries(['kcal', ...MACRO_KEYS].map((k) => [k, parts.reduce((t, p) => t + (p[k] || 0), 0)]));
+    if (n.kcal > cap || n.kcal < Math.min(aim.kcal * 0.4, 300)) return null;
+    const over = (k) => (aim[k] > 0 ? Math.min(1, Math.max(0, n[k] - aim[k]) / aim[k]) : aim[k] === 0 && n[k] > 5 ? 1 : 0);
+    const protein = aim.protein > 5 ? Math.min(1, n.protein / aim.protein) : 1;
+    const score = protein * 0.45 + (1 - Math.min(1, Math.abs(n.kcal - aim.kcal) / aim.kcal)) * 0.3 + (1 - over('fat')) * 0.15 + (1 - over('carbs')) * 0.1;
+    return { parts, ...n, score: score - (parts.length - 1) * 0.06 };
+  };
+  const found = [];
+  const add = (parts) => { const r = rate(parts); if (r) found.push(r); };
+  menu.forEach((a, i) => {
+    add([a]);
+    if (BY_THE_PIECE.test(a.name)) add([a, a]);
+    const mine = bare(a.name);
+    for (const b of menu.slice(i + 1)) {
+      // The same dish in two sizes or versions isn't a pair.
+      const its = bare(b.name);
+      if (mine.every((w) => its.includes(w)) || its.every((w) => mine.includes(w))) continue;
+      add(a.kcal >= b.kcal ? [a, b] : [b, a]);
+    }
+  });
+  const picked = [];
+  for (const r of found.sort((a, b) => b.score - a.score || a.parts.length - b.parts.length || a.kcal - b.kcal)) {
+    if (picked.length >= count) break;
+    if (!picked.some((p) => p.parts.some((x) => r.parts.includes(x)))) picked.push(r);
+  }
+  return picked;
 }
 
 // ---- Learning from corrections: what you change a guess to is where the next one starts ----

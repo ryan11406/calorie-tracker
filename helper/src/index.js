@@ -6,7 +6,7 @@ const SCOPES = ['activity_and_fitness', 'health_metrics_and_measurements', 'slee
 const FATSECRET = 'https://platform.fatsecret.com/rest/server.api';
 const HEALTH = 'https://health.googleapis.com/v4';
 // Calls allowed per day, so a leaked code cannot burn through the free quotas.
-const DAILY = { ping: 500, barcode: 300, photo: 40, label: 30, describe: 60, recipe: 30, restaurant: 1000, foods: 200, activity: 300, weight: 300, auth: 30, data: 20, backup: 60 };
+const DAILY = { ping: 500, barcode: 300, photo: 40, label: 30, describe: 60, recipe: 30, restaurant: 1000, nearby: 60, foods: 200, activity: 300, weight: 300, auth: 30, data: 20, backup: 60 };
 
 class Problem extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -417,6 +417,45 @@ async function foodDetails(list, env) {
   return { foods };
 }
 
+// ---- Restaurants near a spot. The app sends it rounded to about 100 m, and nothing here is kept ----
+const AGENT = 'PersonalCalorieTracker/0.1 (https://github.com/ryan11406/calorie-tracker)';
+const spot = (name, brand, lat, lon, address) => ({ name: String(brand || name || '').slice(0, 80), chain: !!brand, lat: Number(lat), lon: Number(lon), address: String(address || '').slice(0, 80) });
+async function fromGeoapify(env, lat, lon, meters) {
+  const ask = async (fields) => {
+    const query = new URLSearchParams({ filter: `circle:${lon},${lat},${meters}`, bias: `proximity:${lon},${lat}`, ...fields, apiKey: env.GEOAPIFY_KEY });
+    const res = await fetch(`https://api.geoapify.com/v2/places?${query}`, { signal: AbortSignal.timeout(15000) });
+    // The address holds the key, so only the status is passed on.
+    if (!res.ok) throw new Problem(502, `Geoapify answered ${res.status}. Check the GEOAPIFY_KEY secret.`);
+    return ((await res.json()).features || []).map(({ properties: p }) => spot(p.name, p.brand || p.datasource?.raw?.brand, p.lat, p.lon, [p.housenumber, p.street].filter(Boolean).join(' ')));
+  };
+  // Costco counts as a shop, so its food court isn't among the restaurants.
+  const [food, costco] = await Promise.all([ask({ categories: 'catering.restaurant,catering.fast_food,catering.cafe', limit: '500' }), ask({ categories: 'commercial', name: 'Costco', limit: '5' }).catch(() => [])]);
+  return [...food, ...costco];
+}
+// Volunteers run this server and ask for one tidy POST at a time, from an app that names itself.
+async function fromOpenStreetMap(lat, lon, meters) {
+  const near = `(around:${meters},${lat},${lon})`;
+  const query = `[out:json][timeout:20];(nwr["amenity"~"^(restaurant|fast_food|cafe)$"]["brand"]${near};nwr["shop"="wholesale"]["brand"="Costco"]${near};);out tags center 500;`;
+  const res = await fetch('https://overpass.private.coffee/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: query }), headers: { 'User-Agent': AGENT }, signal: AbortSignal.timeout(25000) });
+  const data = res.ok ? await res.json() : null;
+  // Running out of time is reported inside an ordinary answer.
+  if (!data?.elements || /error/i.test(data.remark || '')) throw new Error('busy');
+  return data.elements.map(({ tags: t = {}, center, lat: y, lon: x }) => spot(t.name, t.brand, center?.lat ?? y, center?.lon ?? x, [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ')));
+}
+async function nearby(request, env) {
+  const { lat, lon, miles } = await request.json().catch(() => ({}));
+  if (![lat, lon, miles].every(Number.isFinite) || !(Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && miles >= 0.5 && miles <= 10)) throw new Problem(400, 'Bad location.');
+  const at = [Math.round(lat * 1000) / 1000, Math.round(lon * 1000) / 1000, Math.round(miles * 1609)];
+  const tidy = (places) => places.filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  let why;
+  if (env.GEOAPIFY_KEY) {
+    try { return { source: 'geoapify', places: tidy(await fromGeoapify(env, ...at)) }; } catch (e) { why = e instanceof Problem ? e : new Problem(503, 'The map service didn’t answer. Try again in a minute.'); }
+  }
+  try { return { source: 'osm', places: tidy(await fromOpenStreetMap(...at)) }; } catch {
+    throw why || new Problem(503, 'The free map server is busy. Try again in a few minutes. For a steadier one, add a free Geoapify key (step 7 of the setup guide).');
+  }
+}
+
 // Backups arrive already encrypted; the helper cannot read them.
 async function backupSave(request, env) {
   if (Number(request.headers.get('Content-Length') || 0) > 5_000_000) throw new Problem(413, 'Backup too large.');
@@ -589,6 +628,7 @@ const ROUTES = [
       photo: !!env.GEMINI_API_KEY,
       restaurant: !!(env.FATSECRET_KEY && env.FATSECRET_SECRET),
       fitbit: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+      nearby: !!env.GEOAPIFY_KEY,
     },
   })],
   ['GET', /^\/barcode\/(\w+)$/, 'barcode', (m) => barcode(m[1])],
@@ -597,6 +637,7 @@ const ROUTES = [
   ['POST', /^\/describe$/, 'describe', (_m, req, env) => describe(req, env)],
   ['POST', /^\/recipe$/, 'recipe', (_m, req, env) => recipe(req, env)],
   ['GET', /^\/restaurant$/, 'restaurant', (_m, req, env) => { const q = new URL(req.url).searchParams; return restaurant(q.get('q'), q.has('many'), q.get('page'), env); }],
+  ['POST', /^\/nearby$/, 'nearby', (_m, req, env) => nearby(req, env)],
   ['GET', /^\/foods$/, 'foods', (_m, req, env) => foodDetails(new URL(req.url).searchParams.get('ids'), env)],
   ['POST', /^\/auth\/start$/, 'auth', (_m, req, env) => authStart(req, env)],
   ['GET', /^\/activity$/, 'activity', (_m, req, env) => { const q = new URL(req.url).searchParams; return activity(q.get('from') || '', q.get('days'), env); }],

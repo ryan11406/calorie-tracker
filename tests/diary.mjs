@@ -468,3 +468,49 @@ test('a misread label is noticed, and an ordinary one is not', () => {
   assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 80 }), true);
   assert.equal(d.labelDoubt({ kcal: 230, protein: 3 }), false);
 });
+
+test('map listings join the right chain, at its nearest spot, yours first', () => {
+  assert.equal(d.chainAt('Pokeworks'), 'Poke Works');
+  assert.equal(d.chainAt('In-N-Out Burger'), 'In-N-Out');
+  assert.equal(d.chainAt('McDonald’s'), 'McDonald\'s');
+  assert.equal(d.chainAt('The Habit Burger Grill'), 'The Habit');
+  assert.equal(d.chainAt('Cavalli Pizza'), null);
+  const here = { lat: 34, lon: -118 };
+  const at = (name, up, chain = true) => ({ name, chain, lat: 34 + up / 69.1, lon: -118 });
+  const { chains, others } = d.nearbyChains([at('Subway', 2), at('Subway', 1), at('Taco Bell', 0.5), at('Chipotle Mexican Grill', 2.5), at('Fancy Brand', 0.1), at('Joe\'s Diner', 0.2, false)], here, ['Chipotle']);
+  assert.deepEqual(chains.map((c) => c.chain), ['Chipotle', 'Taco Bell', 'Subway', 'Fancy Brand']);
+  assert.ok(Math.abs(chains[2].miles - 1) < 0.02, String(chains[2].miles));
+  assert.equal(others, 1);
+});
+
+test('a meal gets its share of what is left, less what it already holds', () => {
+  const target = { kcal: 2000, protein: 150, carbs: 200, fat: 65 };
+  const ate = (meal, kcal, protein) => ({ meal, qty: 1, unit: 0, food: { id: 'a', name: 'a', source: 'My food', nutrients: { kcal, protein, carbs: 0, fat: 0 }, servings: [{ label: 'serving', factor: 1 }] } });
+  const lunch = d.mealAim(target, [ate('Breakfast', 500, 30)], 'Lunch', 12);
+  assert.deepEqual(lunch.later, ['Dinner', 'Snacks']);
+  assert.equal(Math.round(lunch.aim.kcal), 600);
+  assert.equal(Math.round(lunch.aim.protein), 48);
+  assert.equal(Math.round(d.mealAim(target, [ate('Breakfast', 500, 30)], 'Lunch', 12, [ate('', 200, 10)]).aim.kcal), 400, 'the plate counts toward this meal');
+  // Dinner late, with nothing to come but a snack.
+  assert.equal(Math.round(d.mealAim(target, [ate('Lunch', 1100, 60)], 'Dinner', 19).aim.kcal), 700);
+  assert.deepEqual(d.mealAim(target, [], 'Snacks', 16).later, ['Dinner']);
+  const over = d.mealAim(target, [ate('Lunch', 2500, 60)], 'Dinner', 19);
+  assert.equal(over.left.kcal, 0);
+  assert.equal(over.aim.kcal, 0);
+});
+
+test('orders stay under the cap, chase protein, and skip sauces, drinks and near-twins', () => {
+  const i = (name, kcal, protein, carbs, fat, per = '1 serving') => ({ name, kcal, protein, carbs, fat, per });
+  const menu = [i('Grilled Chicken Sandwich', 390, 37, 44, 7), i('Grilled Chicken Sandwich (no mayo)', 380, 37, 44, 6), i('Side Salad', 80, 5, 8, 4), i('Double Cheeseburger', 740, 40, 50, 42), i('Large Fries', 480, 6, 60, 23), i('Ranch Dressing', 200, 1, 2, 22), i('Vanilla Shake', 500, 12, 80, 15), i('Chicken', 100, 20, 0, 2, '100 g')];
+  const aim = { kcal: 500, protein: 40, carbs: 55, fat: 16 };
+  const got = d.orders(menu, aim, 575, { count: 5 });
+  assert.ok(got.length >= 2);
+  for (const o of got) { assert.ok(o.kcal <= 575); assert.doesNotMatch(o.parts.map((p) => p.name).join(), /Ranch|Shake|Double|^Chicken$/); }
+  assert.match(got[0].parts[0].name, /Grilled Chicken/);
+  assert.ok(got.every((o) => new Set(o.parts.map((p) => p.name.replace(/ \(.*/, ''))).size === o.parts.length), 'no pair of the same dish');
+  const taco = d.orders([i('Crunchy Taco', 170, 8, 13, 9, '1 taco')], { kcal: 350, protein: 20, carbs: 40, fat: 15 }, 400);
+  assert.equal(taco[0].parts.length, 2);
+  assert.deepEqual(d.orders(menu, { kcal: 30, protein: 5 }, 30), []);
+  const costco = d.orders([i('Almonds', 400, 15, 10, 30), i('Chicken Caesar Salad', 420, 38, 25, 20)], aim, 575, { chain: 'Costco' });
+  assert.deepEqual(costco.map((o) => o.parts[0].name), ['Chicken Caesar Salad']);
+});

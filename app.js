@@ -51,7 +51,7 @@ $('save').onclick = () => task('helper', $('save'), async () => {
   await store.set('url', url);
   await store.set('code', code);
   const { ready } = await api('/ping');
-  const missing = Object.entries(ready).filter(([, ok]) => !ok).map(([k]) => k);
+  const missing = Object.entries(ready).filter(([, ok]) => !ok).map(([k]) => (k === 'nearby' ? 'nearby (optional)' : k));
   show('helper', missing.length ? `Connected. Keys still to add: ${missing.join(', ')}.` : 'Connected. All keys are set.', 'ok');
 });
 
