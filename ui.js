@@ -274,6 +274,16 @@ async function fetchBurns(from, to) {
   }
 }
 
+// The last 90 days of weigh-ins, the longest range Metrics shows. Returns the newest one Google has.
+async function fetchWeights(today) {
+  const from = shift(today, -89);
+  const { weights: got } = await api(`/weight?from=${from}&days=90`);
+  const { put: rows, remove } = d.mergeWeights(await store.all('weights'), got, from, today);
+  if (rows.length) await store.put('weights', ...rows);
+  for (const id of remove) await store.remove('weights', id);
+  return got.at(-1);
+}
+
 let syncing = false;
 export async function sync(asked) {
   if (syncing || (!asked && Date.now() - ((await store.get('syncAt')) || 0) < 600000)) return;
@@ -287,11 +297,17 @@ export async function sync(asked) {
     const back = last ? shift(localDate(new Date(last)), -1) : shift(today, -6);
     await fetchBurns(back < shift(today, -27) ? shift(today, -27) : back, today);
     if (asked && date < back) await fetchBurns(date, date);
+    // Weight is separate, so a problem with it never holds up your activity.
+    let scale;
+    try {
+      const newest = await fetchWeights(today);
+      scale = newest ? `Latest weight: ${newest.lb} lb on ${new Date(`${newest.date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}.` : 'No weigh-ins in Google Health in the last 90 days.';
+    } catch (e) { scale = `Weight didn’t sync. ${e.message}`; }
     const at = Date.now();
     await store.set('syncAt', at);
     await changed();
     const now = burnFor(today);
-    say(now ? `Today: ${now.steps == null ? '?' : whole(now.steps)} steps, ${now.active == null ? '?' : whole(now.active)} active calories.` : 'Connected, but nothing for today yet. Open the Google Health app to sync your Fitbit, then try again.');
+    say(now ? `Today: ${now.steps == null ? '?' : whole(now.steps)} steps, ${now.active == null ? '?' : whole(now.active)} active calories. ${scale}` : `Connected, but no activity for today yet. Open the Google Health app to sync your Fitbit, then try again. ${scale}`);
     if (asked) toast('Synced with Google Health.');
   } catch (e) {
     say(e.message, true);
@@ -1512,11 +1528,12 @@ function logWeight() {
     await store.put('weights', { id: on.value, lb: value });
     $('sheet').close();
     await changed();
-  }, ''), ...(recent.length ? [el('h2', 'Recent')] : []), ...recent.map((w) => el('div', { className: 'pair' }, el('span', `${w.id}: ${w.lb} lb`), button('Delete', async () => {
+  }, ''), ...(recent.length ? [el('h2', 'Recent')] : []), ...recent.map((w) => el('div', { className: 'pair' }, el('span', `${w.id}: ${w.lb} lb`), w.from === 'google' ? el('span', { className: 'small', textContent: 'Google Health' }) : button('Delete', async () => {
     await store.remove('weights', w.id);
     await changed();
     logWeight();
-  }, 'quiet', `Delete ${w.id}`))));
+  }, 'quiet', `Delete ${w.id}`))),
+  recent.some((w) => w.from === 'google') ? el('p', { className: 'small', textContent: 'To fix one from Google Health, change it there, or log that day here to use your number instead.' }) : null);
 }
 
 // Targets only change when you say so.

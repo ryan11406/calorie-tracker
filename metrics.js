@@ -119,7 +119,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
     big: latest ? `${d.round(latest.trend)} lb` : '', small: moved === null ? 'smoothed trend' : `${moved > 0 ? '+' : moved < 0 ? '−' : ''}${d.round(Math.abs(moved))} lb in ${range} days`,
     points: days.map((day) => ({ day, value: at.get(day)?.lb ?? null, trend: at.get(day)?.trend ?? null })),
     ref: state.profile?.goalLb && latest ? { name: 'Goal', value: state.profile.goalLb } : null,
-    empty: latest ? 'No weigh-ins in this range.' : 'Log your weight a few times a week. The trend line smooths out daily swings from water and salt.',
+    empty: latest ? 'No weigh-ins in this range.' : 'Weigh-ins from Google Health show up here, or log one yourself. A few times a week is enough. The trend line smooths out daily swings from water and salt.',
     extra: drift ? [el('div', { className: 'pair' }, el('p', { className: 'small', textContent: `Your targets still use ${d.round(state.profile.weightLb)} lb.` }), button('Update', () => updateTargets(d.round(latest.trend))))] : [],
   });
 

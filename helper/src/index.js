@@ -6,7 +6,7 @@ const SCOPES = ['activity_and_fitness', 'health_metrics_and_measurements', 'slee
 const FATSECRET = 'https://platform.fatsecret.com/rest/server.api';
 const HEALTH = 'https://health.googleapis.com/v4';
 // Calls allowed per day, so a leaked code cannot burn through the free quotas.
-const DAILY = { ping: 500, barcode: 300, photo: 40, label: 30, describe: 60, recipe: 30, restaurant: 1000, foods: 200, activity: 300, auth: 30, data: 20, backup: 60 };
+const DAILY = { ping: 500, barcode: 300, photo: 40, label: 30, describe: 60, recipe: 30, restaurant: 1000, foods: 200, activity: 300, weight: 300, auth: 30, data: 20, backup: 60 };
 
 class Problem extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -550,6 +550,31 @@ async function activity(from, count, env) {
   return { days: Object.values(out) };
 }
 
+// The last weigh-in of each local day, from any scale or app that writes to Google Health, for up to 90 days.
+async function weight(from, count, env) {
+  const start = new Date(`${from}T00:00:00Z`);
+  const days = Number(count || 1);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || Number.isNaN(start.getTime()) || !(days >= 1 && days <= 90)) throw new Problem(400, 'Bad date.');
+  const end = new Date(start.getTime() + days * 86400000);
+  const filter = `weight.sample_time.civil_time >= "${dayText(start)}" AND weight.sample_time.civil_time < "${dayText(end)}"`;
+  let data;
+  try {
+    data = await health(await healthToken(env), `weight/dataPoints:reconcile?pageSize=10000&filter=${encodeURIComponent(filter)}`);
+  } catch (e) {
+    if (/^Google Health error 403/.test(e.message)) throw new Problem(403, 'Google hasn’t given permission to read weight. Tap Sign in with Google again and allow all three.');
+    throw e;
+  }
+  const last = new Map();
+  for (const { weight: w } of data.dataPoints || []) {
+    const at = Date.parse(w?.sampleTime?.physicalTime);
+    const grams = Number(w?.weightGrams);
+    if (Number.isNaN(at) || !(grams > 0)) continue;
+    const date = dayText(new Date(at + seconds(w.sampleTime.utcOffset) * 1000));
+    if (!(last.get(date)?.at >= at)) last.set(date, { at, date, lb: Math.round((grams / 453.59237) * 10) / 10 });
+  }
+  return { weights: [...last.values()].map(({ date, lb }) => ({ date, lb })).sort((a, b) => a.date.localeCompare(b.date)) };
+}
+
 async function wipe(env) {
   const refresh = await loadToken(env);
   if (refresh) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: refresh }) }).catch(() => {});
@@ -575,6 +600,7 @@ const ROUTES = [
   ['GET', /^\/foods$/, 'foods', (_m, req, env) => foodDetails(new URL(req.url).searchParams.get('ids'), env)],
   ['POST', /^\/auth\/start$/, 'auth', (_m, req, env) => authStart(req, env)],
   ['GET', /^\/activity$/, 'activity', (_m, req, env) => { const q = new URL(req.url).searchParams; return activity(q.get('from') || '', q.get('days'), env); }],
+  ['GET', /^\/weight$/, 'weight', (_m, req, env) => { const q = new URL(req.url).searchParams; return weight(q.get('from') || '', q.get('days'), env); }],
   ['POST', /^\/backup$/, 'backup', (_m, req, env) => backupSave(req, env)],
   ['GET', /^\/backup$/, 'backup', async (_m, _req, env) => ({ backups: await vault(env, { op: 'backups' }) })],
   ['GET', /^\/backup\/(\d+)$/, 'backup', (m, _req, env) => backupLoad(m[1], env)],

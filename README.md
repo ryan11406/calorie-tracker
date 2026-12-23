@@ -2,7 +2,7 @@
 
 A personal calorie and health tracker: a Home Screen web app (this folder, on GitHub Pages) and a small private helper (`helper/`, a Cloudflare Worker).
 
-Status: Phases 1 and 2. Food diary, one search across USDA, Open Food Facts and FatSecret, calories burned from Google Health, targets, weight and trend charts, encrypted backup.
+Status: Phases 1 and 2. Food diary, one search across USDA, Open Food Facts and FatSecret, calories burned and weight from Google Health, targets, weight and trend charts, encrypted backup.
 
 - Setup: [SETUP.md](SETUP.md)
 - Tests: `npm test`

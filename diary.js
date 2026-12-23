@@ -448,6 +448,15 @@ export function bucket(rows, get, weekly) {
   return out;
 }
 
+// Matches the phone's weigh-ins to what Google Health has for the days from first to last.
+// One you logged here always wins. One that came from Google follows Google, so edits and deletions there carry over.
+export function mergeWeights(weights, got, first, last) {
+  const mine = new Set(weights.filter((w) => w.from !== 'google').map((w) => w.id));
+  const put = got.filter((g) => g.date >= first && g.date <= last && g.lb >= 66 && g.lb <= 700 && !mine.has(g.date)).map((g) => ({ id: g.date, lb: g.lb, from: 'google' }));
+  const kept = new Set(put.map((w) => w.id));
+  return { put, remove: weights.filter((w) => w.from === 'google' && w.id >= first && w.id <= last && !kept.has(w.id)).map((w) => w.id) };
+}
+
 // Smoothed weight: each day the trend closes a tenth of the gap to the scale, so daily swings fade.
 export function weightTrend(weights) {
   let trend = null;

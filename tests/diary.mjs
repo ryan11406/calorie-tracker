@@ -181,6 +181,14 @@ test('grocery brands are not restaurants', () => {
   assert.deepEqual(d.chainsLike('taco b'), ['Taco Bell']);
 });
 
+test('weights from Google Health never replace ones logged here', () => {
+  const have = [{ id: '2026-09-01', lb: 200, from: 'google' }, { id: '2026-12-01', lb: 190 }, { id: '2026-12-02', lb: 191, from: 'google' }, { id: '2026-12-03', lb: 189, from: 'google' }];
+  const got = [{ date: '2026-12-01', lb: 195 }, { date: '2026-12-02', lb: 188.4 }, { date: '2026-12-04', lb: 188 }, { date: '2026-12-05', lb: 12 }];
+  const { put, remove } = d.mergeWeights(have, got, '2026-11-01', '2026-12-31');
+  assert.deepEqual(put, [{ id: '2026-12-02', lb: 188.4, from: 'google' }, { id: '2026-12-04', lb: 188, from: 'google' }], 'updates and adds, skips your own day and impossible numbers');
+  assert.deepEqual(remove, ['2026-12-03'], 'deleted in Google, and older days outside the range stay');
+});
+
 test('weight trend smooths swings and catches up over gaps', () => {
   const t = d.weightTrend([{ id: '2026-12-03', lb: 196 }, { id: '2026-12-01', lb: 190 }, { id: '2026-12-02', lb: 190 }]);
   assert.deepEqual(t.map((x) => x.day), ['2026-12-01', '2026-12-02', '2026-12-03']);

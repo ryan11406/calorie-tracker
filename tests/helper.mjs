@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['GET', '/weight?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -98,6 +98,34 @@ test('Google sign-in stores an encrypted token and reads steps', async () => {
     ]);
     assert.equal((await call(env, '/data', { method: 'DELETE' })).status, 200);
     assert.equal((await call(env, '/activity?from=2026-12-21&days=2')).status, 409);
+  });
+});
+
+test('weight keeps the last weigh-in of each local day, in pounds', async () => {
+  const env = makeEnv({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' });
+  assert.equal((await call(env, '/weight?from=2026-12-21&days=2')).status, 409);
+  const { url } = await (await call(env, '/auth/start', { method: 'POST' })).json();
+  const at = (physicalTime, weightGrams) => ({ weight: { sampleTime: { physicalTime, utcOffset: '-28800s' }, weightGrams } });
+  let refuse = false;
+  let asked;
+  await withFetch(async (u) => {
+    if (String(u).includes('oauth2')) return Response.json({ access_token: 'a', refresh_token: 'r' });
+    asked = new URL(u);
+    if (refuse) return Response.json({ error: { message: 'no scope' } }, { status: 403 });
+    // Newest first, as Google sends them. 05:30 UTC on the 22nd is still the 21st in Los Angeles.
+    return Response.json({ dataPoints: [at('2026-12-22T15:00:00Z', 85000), at('2026-12-22T05:30:00Z', 86182.55), at('2026-12-21T15:00:00Z', 85500), at('2026-12-21T16:00:00Z', 0), {}] });
+  }, async () => {
+    await call(env, `/auth/callback?state=${new URL(url).searchParams.get('state')}&code=c`);
+    const got = await (await call(env, '/weight?from=2026-12-21&days=2')).json();
+    assert.deepEqual(got, { weights: [{ date: '2026-12-21', lb: 190 }, { date: '2026-12-22', lb: 187.4 }] });
+    assert.match(asked.pathname, /\/weight\/dataPoints:reconcile$/);
+    assert.equal(asked.searchParams.get('filter'), 'weight.sample_time.civil_time >= "2026-12-21" AND weight.sample_time.civil_time < "2026-12-23"');
+    assert.equal((await call(env, '/weight?from=2026-12-21&days=91')).status, 400);
+    assert.equal((await call(env, '/weight?from=junk')).status, 400);
+    refuse = true;
+    const no = await call(env, '/weight?from=2026-12-21&days=2');
+    assert.equal(no.status, 403);
+    assert.match((await no.json()).error, /allow all three/);
   });
 });
 
