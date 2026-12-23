@@ -448,6 +448,25 @@ export function bucket(rows, get, weekly) {
   return out;
 }
 
+// Keeps the plan on your current weight. Uses the smoothed trend, so one salty dinner doesn't move your target,
+// and only a recent weigh-in: an old one may be further off than the weight you typed. Returns null when nothing changes.
+export const recentWeight = (weights, today) => { const t = weightTrend(weights).at(-1); return t && t.day >= step(today, -30) ? Math.round(t.trend * 10) / 10 : null; };
+export function followWeight({ profile, targets, weights }, today) {
+  const weightLb = recentWeight(weights, today);
+  if (!profile || weightLb === null || weightLb === profile.weightLb) return null;
+  // Past the goal, the plan would flip from a deficit to a surplus. Hold steady there instead.
+  const side = (lb) => Math.sign(profile.goalLb - lb);
+  const reached = profile.rateLb > 0 && side(profile.weightLb) !== side(weightLb);
+  const next = { ...profile, weightLb, ...(reached ? { rateLb: 0 } : {}) };
+  const to = plan(next);
+  if (to.error) return null;
+  if (!targets?.auto) return { profile: next, targets, reached, moved: 0 };
+  // Only numbers that came from the plan move. One you changed yourself stays.
+  const was = plan(profile).targets || {};
+  const moving = ['protein', 'fat', 'carbs', 'fiber'].filter((k) => targets[k] !== undefined && targets[k] === was[k]);
+  return { profile: next, reached, moved: to.targets.kcal - targets.kcal, targets: { ...targets, kcal: to.targets.kcal, ...Object.fromEntries(moving.map((k) => [k, to.targets[k]])) } };
+}
+
 // Matches the phone's weigh-ins to what Google Health has for the days from first to last.
 // One you logged here always wins. One that came from Google follows Google, so edits and deletions there carry over.
 export function mergeWeights(weights, got, first, last) {

@@ -99,10 +99,27 @@ const put = (name, ...rows) => store.put(name, ...rows.map((r) => (name === 'ent
 async function changed() {
   await store.set('dirty', Date.now());
   await load();
+  const news = await followWeight();
   drawDay();
   drawFinder();
   drawMetrics();
   drawTray();
+  if (news) toast(news);
+  return news;
+}
+
+// A new weigh-in moves the plan and its targets. Returns what to say, if it's worth saying.
+async function followWeight() {
+  const to = d.followWeight(state, localDate());
+  if (!to) return '';
+  await store.set('profile', to.profile);
+  if (to.targets) await store.set('targets', to.targets);
+  Object.assign(state, { profile: to.profile, targets: to.targets });
+  // Don't pull the form out from under you while you're typing in it.
+  if (!$('profile').contains(document.activeElement)) await drawProfile();
+  const kcal = to.targets?.auto ? whole(to.targets.kcal) : '';
+  if (to.reached) return `You’ve reached your goal weight.${kcal ? ` Your target is now ${kcal} cal, to stay there.` : ''}`;
+  return Math.abs(to.moved) >= 10 ? `Your target is now ${kcal} cal, based on your weight of ${to.profile.weightLb} lb.` : '';
 }
 
 export function updateReady() {
@@ -305,10 +322,10 @@ export async function sync(asked) {
     } catch (e) { scale = `Weight didn’t sync. ${e.message}`; }
     const at = Date.now();
     await store.set('syncAt', at);
-    await changed();
+    const news = await changed();
     const now = burnFor(today);
     say(now ? `Today: ${now.steps == null ? '?' : whole(now.steps)} steps, ${now.active == null ? '?' : whole(now.active)} active calories. ${scale}` : `Connected, but no activity for today yet. Open the Google Health app to sync your Fitbit, then try again. ${scale}`);
-    if (asked) toast('Synced with Google Health.');
+    if (asked && !news) toast('Synced with Google Health.');
   } catch (e) {
     say(e.message, true);
     if (asked || e.needsSignIn) toast(e.needsSignIn ? 'Google needs you to sign in again. Go to Settings, Google Health.' : e.message);
@@ -1495,7 +1512,7 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
 function drawMetrics() {
   if ($('view-metrics').hidden) return;
   drawGallery();
-  metrics.draw($('metrics'), { state, el, button, today: localDate(), targetFor: targetsFor, logWeight, updateTargets, sources, status: history });
+  metrics.draw($('metrics'), { state, el, button, today: localDate(), targetFor: targetsFor, logWeight, sources, status: history });
 }
 
 // Older activity is fetched once, the first time a range needs it.
@@ -1536,23 +1553,6 @@ function logWeight() {
   recent.some((w) => w.from === 'google') ? el('p', { className: 'small', textContent: 'To fix one from Google Health, change it there, or log that day here to use your number instead.' }) : null);
 }
 
-// Targets only change when you say so.
-function updateTargets(weightLb) {
-  const profile = { ...state.profile, weightLb };
-  const r = d.plan(profile);
-  if (r.error) { toast(r.error); return; }
-  const auto = state.targets?.auto;
-  sheet('Update targets', row('Weight', `${d.round(state.profile.weightLb)} → ${weightLb} lb`), row('Resting (BMR)', `${whole(d.restingBurn(state.profile))} → ${whole(r.bmr)}`),
-    auto ? row('Daily target', `${whole(state.targets.kcal)} → ${whole(r.targets.kcal)}`) : el('p', { className: 'small', textContent: 'You set your own calorie number, so that stays the same.' }),
-    button('Use these', async () => {
-      await store.set('profile', profile);
-      if (auto) await store.set('targets', { ...state.targets, ...r.targets, water: state.targets.water ?? r.targets.water, sodium: state.targets.sodium ?? r.targets.sodium });
-      $('sheet').close();
-      await changed();
-      await drawProfile();
-    }, ''));
-}
-
 // ---- Targets ----
 async function drawProfile() {
   const p = { sex: 'male', rateLb: 1, addBurned: true, ...(await store.get('profile')) };
@@ -1562,7 +1562,10 @@ async function drawProfile() {
   const age = number(p.age);
   const feet = number(p.heightIn ? Math.floor(p.heightIn / 12) : '');
   const inches = number(p.heightIn ? d.round(p.heightIn % 12) : '');
-  const weight = number(p.weightLb);
+  // With a recent weigh-in, that is your weight. Typing another here would only be undone.
+  const scale = d.recentWeight(state.weights, localDate());
+  const weight = number(scale ?? p.weightLb);
+  weight.disabled = scale !== null;
   const goal = number(p.goalLb);
   const rate = select(d.RATES.map((r) => [r, r ? `${r} lb a week (${whole(r * 500)} cal a day)` : 'Maintain']), p.rateLb);
   const activity = select(d.ACTIVITY, p.activity);
@@ -1589,7 +1592,7 @@ async function drawProfile() {
   if (state.targets) showEdit(state.targets);
   else edit.replaceChildren(el('p', { className: 'small', textContent: 'Fill in “About you” for a suggestion.' }));
   const about = el('details', { open: !state.targets || !state.profile }, el('summary', 'About you'), field('Sex (used by the estimate)', sex), field('Age', age), el('div', { className: 'pair' }, field('Height, ft', feet), field('in', inches)),
-    el('div', { className: 'pair' }, field('Weight, lb', weight), field('Goal weight, lb', goal)), field('Weight change', rate), field('Baseline activity', activity),
+    el('div', { className: 'pair' }, field('Weight, lb', weight), field('Goal weight, lb', goal)), scale === null ? '' : el('p', { className: 'small', textContent: 'Your weight comes from your weigh-ins. To change it, log one in Metrics.' }), field('Weight change', rate), field('Baseline activity', activity),
     el('label', { className: 'check' }, add, el('span', 'Add calories burned above baseline to my target')),
     el('p', { className: 'small', textContent: 'Trackers often overestimate calories burned. If your weight stalls, turn this off.' }),
     button('Work out my target', () => {

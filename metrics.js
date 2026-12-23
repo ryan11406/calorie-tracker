@@ -70,7 +70,7 @@ function chart({ points, ref, line, low, unit = '', label, color, onPick }) {
 let range = 30;
 let nutrient = 'protein';
 
-export function draw(root, { state, el, button, today, targetFor, logWeight, updateTargets, sources, status }) {
+export function draw(root, { state, el, button, today, targetFor, logWeight, sources, status }) {
   const weekly = range > 31;
   const days = d.dayList(today, range);
   const table = d.dayTable(state, days, targetFor);
@@ -113,14 +113,15 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const latest = trend.at(-1);
   const inRange = trend.filter((t) => t.day >= days[0]);
   const moved = inRange.length > 1 ? inRange.at(-1).trend - inRange[0].trend : null;
-  const drift = latest && state.profile && Math.abs(latest.trend - state.profile.weightLb) >= 2;
+  const follows = !state.targets?.kcal || !state.profile || d.recentWeight(state.weights, today) === null ? null
+    : state.targets.auto ? 'Your calorie target follows this trend.' : 'You set your own calorie target, so your weight doesn’t change it.';
   const weight = card({
     title: 'Weight', line: true, unit: 'lb', color: 'goal', top: [button('Log weight', logWeight)],
     big: latest ? `${d.round(latest.trend)} lb` : '', small: moved === null ? 'smoothed trend' : `${moved > 0 ? '+' : moved < 0 ? '−' : ''}${d.round(Math.abs(moved))} lb in ${range} days`,
     points: days.map((day) => ({ day, value: at.get(day)?.lb ?? null, trend: at.get(day)?.trend ?? null })),
     ref: state.profile?.goalLb && latest ? { name: 'Goal', value: state.profile.goalLb } : null,
     empty: latest ? 'No weigh-ins in this range.' : 'Weigh-ins from Google Health show up here, or log one yourself. A few times a week is enough. The trend line smooths out daily swings from water and salt.',
-    extra: drift ? [el('div', { className: 'pair' }, el('p', { className: 'small', textContent: `Your targets still use ${d.round(state.profile.weightLb)} lb.` }), button('Update', () => updateTargets(d.round(latest.trend))))] : [],
+    extra: follows ? [el('p', { className: 'small', textContent: follows })] : [],
   });
 
   const [, title, unit] = d.NUTRIENTS.find(([k]) => k === nutrient);
@@ -132,7 +133,7 @@ export function draw(root, { state, el, button, today, targetFor, logWeight, upd
   const average = mean(past, amount);
   const aim = mean(logged.length ? logged : table, (r) => r.target?.[nutrient] ?? null);
 
-  const redraw = () => draw(root, { state, el, button, today, targetFor, logWeight, updateTargets, sources, status });
+  const redraw = () => draw(root, { state, el, button, today, targetFor, logWeight, sources, status });
   const ranges = el('div', { className: 'chips' }, [7, 30, 90].map((n) => {
     const b = button(`${n} days`, () => { range = n; redraw(); status(n); }, 'chip');
     b.setAttribute('aria-pressed', String(n === range));

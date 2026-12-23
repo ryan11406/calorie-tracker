@@ -181,6 +181,33 @@ test('grocery brands are not restaurants', () => {
   assert.deepEqual(d.chainsLike('taco b'), ['Taco Bell']);
 });
 
+test('targets follow the weight trend, and keep what you set yourself', () => {
+  const today = '2026-12-23';
+  const at = (lb, id = today) => [{ id, lb, from: 'google' }];
+  const auto = { ...d.plan(person).targets, auto: true };
+  const r = d.followWeight({ profile: person, targets: auto, weights: at(180) }, today);
+  assert.deepEqual(r.targets, { ...d.plan({ ...person, weightLb: 180 }).targets, auto: true });
+  assert.ok(r.moved < 0 && !r.reached && r.profile.weightLb === 180);
+  assert.equal(d.followWeight({ profile: r.profile, targets: r.targets, weights: at(180) }, today), null, 'settles');
+  const own = d.followWeight({ profile: person, targets: { ...auto, protein: 200 }, weights: at(180) }, today);
+  assert.equal(own.targets.protein, 200);
+  assert.equal(own.targets.kcal, r.targets.kcal);
+  const typed = { kcal: 2222, auto: false };
+  assert.deepEqual(d.followWeight({ profile: person, targets: typed, weights: at(180) }, today).targets, typed);
+  assert.equal(d.followWeight({ profile: person, targets: auto, weights: at(180, '2026-11-01') }, today), null, 'an old weigh-in is ignored');
+  assert.equal(d.followWeight({ profile: null, targets: auto, weights: at(180) }, today), null);
+});
+
+test('reaching the goal holds steady instead of flipping to a surplus', () => {
+  const today = '2026-12-23';
+  const profile = { ...person, weightLb: 170.4 };
+  const r = d.followWeight({ profile, targets: { ...d.plan(profile).targets, auto: true }, weights: [{ id: today, lb: 169.6 }] }, today);
+  assert.ok(r.reached && r.profile.rateLb === 0);
+  assert.equal(r.targets.kcal, Math.round(d.plan(r.profile).maintain));
+  const later = d.followWeight({ profile: r.profile, targets: r.targets, weights: [{ id: today, lb: 171 }] }, today);
+  assert.ok(!later.reached && later.profile.rateLb === 0, 'and stays there');
+});
+
 test('weights from Google Health never replace ones logged here', () => {
   const have = [{ id: '2026-09-01', lb: 200, from: 'google' }, { id: '2026-12-01', lb: 190 }, { id: '2026-12-02', lb: 191, from: 'google' }, { id: '2026-12-03', lb: 189, from: 'google' }];
   const got = [{ date: '2026-12-01', lb: 195 }, { date: '2026-12-02', lb: 188.4 }, { date: '2026-12-04', lb: 188 }, { date: '2026-12-05', lb: 12 }];
