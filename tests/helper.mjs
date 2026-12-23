@@ -299,6 +299,20 @@ test('a described meal goes to the model as data, cut to a sane length, and come
   assert.ok(![...env.map.values()].some((v) => JSON.stringify(v).includes('eggs')), 'nothing about the meal is stored');
 });
 
+test('a label the first model fumbles gets one more look by the other, with no fixed form', async () => {
+  const env = makeEnv({ GEMINI_API_KEY: 'k', GEMINI_MODEL: 'main', GEMINI_BACKUP_MODEL: 'backup' });
+  const good = Response.json({ candidates: [{ content: { parts: [{ text: '{"numbers":{"kcal":230}}' }] } }] });
+  for (const bad of [Response.json({ error: { message: 'bad schema' } }, { status: 400 }), Response.json({ candidates: [{ content: { parts: [{ text: '{"numbers":{}}' }] } }] })]) {
+    const sent = [];
+    await withFetch(async (u, init) => { sent.push([String(u), JSON.parse(init.body)]); return sent.length === 1 ? bad : good.clone(); }, async () => {
+      const res = await call(env, '/label', { method: 'POST', body: '{"image":"abc"}' });
+      assert.equal((await res.json()).numbers.kcal, 230);
+    });
+    assert.ok(sent[0][0].includes('main') && sent[0][1].generationConfig.responseSchema);
+    assert.ok(sent[1][0].includes('backup') && !sent[1][1].generationConfig.responseSchema);
+  }
+});
+
 test('a label is only accepted when its calories could be read', async () => {
   const env = makeEnv({ GEMINI_API_KEY: 'k' });
   const send = () => call(env, '/label', { method: 'POST', body: '{"image":"abc"}' });
@@ -306,7 +320,8 @@ test('a label is only accepted when its calories could be read', async () => {
     assert.equal((await (await send()).json()).numbers.kcal, 200);
     assert.equal(sent[0].body.contents[0].parts[0].inline_data.data, 'abc');
   });
-  await answering({ readable: false }, async () => assert.equal((await send()).status, 422));
-  await answering({ readable: true, numbers: { protein: 10 } }, async () => assert.match((await (await send()).json()).error, /calories/));
+  await answering({ serving: null, grams: 131, name: null, numbers: { kcal: 230, protein: null, fat: '13g' } }, async () => assert.deepEqual(await (await send()).json(), { readable: true, numbers: { kcal: 230, fat: 13 }, grams: 131 }));
+  await answering({ numbers: { kcal: null } }, async (sent) => { assert.equal((await send()).status, 422); assert.equal(sent.length, 2, 'looks twice'); });
+  await answering({ numbers: { protein: 10 } }, async () => assert.match((await (await send()).json()).error, /calories/));
   assert.equal((await call(env, '/label', { method: 'POST', body: '{}' })).status, 400);
 });

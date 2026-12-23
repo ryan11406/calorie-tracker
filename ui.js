@@ -535,21 +535,29 @@ function pickFood(query, onPick, { local = false, back = openTray } = {}) {
   const find = async () => {
     const run = ++turn;
     const q = box.value.trim();
-    const near = d.search([...state.foods.filter((f) => !local || !d.isRemote(f)), ...await genericFoods()], q, local ? 15 : 8).map((f) => line(f, `${perServing(f)} · ${f.source === 'USDA FoodData Central' ? 'USDA' : f.source}`));
+    // Yours come first: saved foods, then ones you logged with Quick add. An empty box lists them all, newest first.
+    const logged = d.recents(state.entries, 200).map((e) => e.food).filter((f) => f.id.startsWith('quick-'));
+    const yours = [...new Map([...state.foods.filter((f) => !f.waiting && (!local || !d.isRemote(f))), ...logged].map((f) => [f.id, f])).values()];
+    const own = q ? d.searchOwn(yours, q, local ? 15 : 8) : yours.sort((a, b) => (b.made || 0) - (a.made || 0)).slice(0, 30);
+    const seen = new Set(own.map((f) => f.id));
+    const basic = q ? d.search(await genericFoods(), q, local ? 15 : 8).filter((f) => !seen.has(f.id)) : [];
+    const near = [...own, ...basic].map((f) => line(f, `${perServing(f)} · ${f.source === 'USDA FoodData Central' ? 'USDA' : f.source}`));
     await still();
     if (run !== turn) return;
     if (local) { list.replaceChildren(...near, ...(near.length ? [] : [say('Nothing matches. Try a simpler word, or save it first with My own or a barcode.')])); return; }
+    if (q.length < 3) { list.replaceChildren(...near); return; }
     list.replaceChildren(...near, say('Searching more…'));
     await pause(400);
-    if (run !== turn || q.length < 3) return;
+    if (run !== turn) return;
     try {
-      const more = (await online(q)).slice(0, 12).map((f) => { const food = d.fromSearch(f); lastResults.set(food.id, f); return line({ ...food, typed: q }, `${perServing(food)} · fatsecret`); });
+      const more = (await online(q)).filter((f) => !seen.has('fs-' + f.food_id)).slice(0, 12).map((f) => { const food = d.fromSearch(f); lastResults.set(food.id, f); return line({ ...food, typed: q }, `${perServing(food)} · fatsecret`); });
       await still();
       if (run === turn) list.replaceChildren(...near, ...more, credit());
     } catch (e) { if (run === turn) list.replaceChildren(...near, say(e.message)); }
   };
   box.oninput = find;
-  subSheet(back, 'Find the right food', box, list);
+  const make = button('Not here? Make a new food', () => newFood(null, null, { name: box.value.trim(), saved: choose, back: () => pickFood(box.value, onPick, { local, back }) }), 'quiet wide');
+  subSheet(back, 'Find the right food', box, list, make);
   find();
 }
 
@@ -917,7 +925,7 @@ function watchFinger() {
 
 // Everything in one list, best match first. Foods on the phone show at once; online ones join in.
 async function searchAll(q, run, out) {
-  const mine = d.search(state.foods, q);
+  const mine = d.searchOwn(state.foods, q);
   const seen = new Set(mine.map((f) => f.id));
   const past = d.search(d.recents(state.entries).map((e) => e.food), q).filter((f) => !seen.has(f.id));
   past.forEach((f) => seen.add(f.id));
@@ -1128,8 +1136,9 @@ function mealSheet(m) {
 }
 
 // Your own food, typed in or read from a photo of its label.
-export function newFood(barcodeId, photo) {
-  const name = el('input');
+// Opened from Swap or Find, it goes back there with the food it saved.
+export function newFood(barcodeId, photo, { name: called = '', saved, back } = {}) {
+  const name = el('input', { value: called });
   const serving = el('input', { value: '1 serving' });
   const weight = number();
   const boxes = d.NUTRIENTS.filter(([k]) => k !== 'water').map(([k, label, unit]) => [k, number(), label + (unit ? ` (${unit})` : '')]);
@@ -1149,6 +1158,7 @@ export function newFood(barcodeId, photo) {
   boxes.forEach(([, box]) => { box.oninput = check; });
   const read = async (chosen) => {
     if (!chosen) return;
+    out.classList.remove('bad');
     out.textContent = 'Reading the label…';
     try {
       const image = await shrink(chosen, 1600);
@@ -1165,10 +1175,13 @@ export function newFood(barcodeId, photo) {
       more.open = boxes.slice(4).some(([k]) => k in found);
       out.textContent = `Check these against the photo.${name.value.trim() ? '' : ' Then add a name.'} Blank means it wasn’t on the label or couldn’t be read.`;
       check();
-    } catch (e) { out.textContent = `${e.message}`; }
+    } catch (e) {
+      out.classList.add('bad');
+      out.replaceChildren(e.message, button('Try again', () => read(chosen), 'quiet wide'));
+    }
   };
   file.onchange = () => { const chosen = file.files[0]; read(chosen); file.value = ''; };
-  sheet('New food', el('label', { className: 'button wide' }, 'Scan the nutrition label', file), out, picture, doubt,
+  (back ? subSheet.bind(null, back) : sheet)('New food', el('label', { className: 'button wide' }, 'Scan the nutrition label', file), out, picture, doubt,
     field('Name', name), el('div', { className: 'pair' }, field('Serving', serving), field('Serving weight, g', weight)),
     el('p', { className: 'small', textContent: 'Per serving. Leave blank anything you don’t know.' }),
     el('div', { className: 'grid' }, boxes.slice(0, 4).map(([, box, label]) => field(label, box))), more, error,
@@ -1177,10 +1190,11 @@ export function newFood(barcodeId, photo) {
       if (!name.value.trim() || nutrients.kcal === undefined) { error.textContent = 'A name and calories are needed.'; return; }
       const label = serving.value.trim() || 'serving';
       const per100 = /^100\s*g$/i.test(label);
-      const food = { id: barcodeId || 'mine-' + crypto.randomUUID(), name: name.value.trim(), source: scanned ? 'My food, from its label' : 'My food', nutrients };
+      const food = { id: barcodeId || 'mine-' + crypto.randomUUID(), name: name.value.trim(), source: scanned ? 'My food, from its label' : 'My food', nutrients, made: Date.now() };
       await put('foods', per100 ? { ...food, servings: d.servingsPer100g() } : d.withGrams({ ...food, servings: [{ label, factor: 1 }] }, num(weight)));
       await changed();
-      addFood(state.foods.find((f) => f.id === food.id));
+      const done = state.foods.find((f) => f.id === food.id);
+      if (saved) await saved(done); else addFood(done);
     }, ''));
   if (photo) read(photo);
 }

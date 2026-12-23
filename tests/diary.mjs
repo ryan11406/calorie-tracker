@@ -385,6 +385,16 @@ test('swapping a food in the diary teaches the next photo, but not the amount', 
   assert.deepEqual(d.learnSwap([], { estimate: 'photo', food: { ...pie, name: 'Rice, white, cooked' } }, mine), []);
 });
 
+test('your own foods are found when misspelled or missing a word, and others stay out', () => {
+  const own = (name) => ({ id: name, name, source: 'My food', servings: [{ label: 'serving', factor: 1 }], nutrients: { kcal: 230 } });
+  for (const name of ['Costco Shepherd’s Pie', 'Costco shepard\'s pie', 'costco shepards pie', 'Shepherds pie', 'Shepard’s pie']) {
+    for (const q of ['costco Shepherd\'s pie', 'Shepherd\'s pie']) assert.equal(d.searchOwn([own('Apple pie'), own('Beer'), own(name)], q)[0]?.name, name, `${name} for ${q}`);
+  }
+  assert.deepEqual(d.searchOwn([own('Apple pie')], 'shepherd\'s pie'), []);
+  assert.deepEqual(d.searchOwn([own('Beer')], 'beef'), []);
+  assert.deepEqual(d.searchOwn([own('Beer')], ''), []);
+});
+
 test('a misread label is noticed, and an ordinary one is not', () => {
   assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 8, fiber: 4 }), false);
   assert.equal(d.labelDoubt({ kcal: 90, protein: 2, carbs: 24, fat: 3, fiber: 15 }), false, 'high fiber');

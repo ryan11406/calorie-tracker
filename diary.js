@@ -268,6 +268,30 @@ export function search(foods, query, limit = 30) {
   return hits.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length).slice(0, limit).map(([, f]) => f);
 }
 
+// Letters to add, drop or change to turn one word into the other.
+function typos(a, b) {
+  let row = [...b, ''].map((_, i) => i);
+  for (let i = 1; i <= a.length; i++) row = row.reduce((next, up, j) => [...next, j ? Math.min(up + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) : i], []);
+  return row.at(-1);
+}
+// Your own foods are few and typed by hand, so they're found even when misspelled ("shepard's pie") or when
+// the search has an extra word such as the store. Exact matches come first.
+export function searchOwn(foods, query, limit = 30) {
+  const exact = search(foods, query, limit);
+  const split = (text) => text.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9%]+/).filter(Boolean).map(stem);
+  const words = split(query);
+  const main = words.reduce((a, b) => (b.length > a.length ? b : a), '');
+  const close = [];
+  for (const food of foods) {
+    if (exact.includes(food)) continue;
+    const parts = split(food.name);
+    const has = (w) => parts.some((p) => p.startsWith(w) || typos(w, p) <= (Math.min(w.length, p.length) >= 7 ? 2 : Math.min(w.length, p.length) >= 5 ? 1 : 0));
+    const cover = words.filter(has).length / (words.length || 1);
+    if (cover > 0.6 || (cover >= 0.5 && has(main))) close.push([cover, food]);
+  }
+  return [...exact, ...close.sort((a, b) => b[0] - a[0]).map(([, f]) => f)].slice(0, limit);
+}
+
 // Matches a recipe ingredient to a food, or to nothing: a wrong match is worse than asking.
 const FILLER = new Set(['raw', 'cooked', 'fresh', 'freshly', 'dried', 'dry', 'plain', 'whole', 'large', 'small', 'medium', 'ground', 'general', 'and', 'or', 'of', 'the', 'with', 'in', 'from', 'spice', 'kosher', 'sea', 'table']);
 const GROUPS = new Set(['fish', 'beef', 'pork', 'cheese', 'sugar', 'cream', 'yogurt', 'egg', 'pasta', 'noodle', 'bean', 'nut', 'seed', 'lamb', 'shellfish', 'potato', 'pepper', 'all', 'purpose'].map((w) => stem(w)));
