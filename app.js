@@ -174,9 +174,11 @@ $('meal').onchange = (e) => {
   if (!file) return;
   task('photo', null, async () => {
     const image = await shrink(file);
+    // A smaller copy to keep with what you log, and a tiny one for the diary list.
+    const keep = { image: await shrink(file, 900, 0.7), thumb: await shrink(file, 132, 0.7) };
     const data = await api('/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
     show('photo', 'Matching foods…');
-    const count = await ui.fromPhoto(data);
+    const count = await ui.fromPhoto(data, keep);
     show('photo', count ? 'On your plate. Check the amounts, then log it.' : 'No food found in that photo.', 'ok');
   });
 };

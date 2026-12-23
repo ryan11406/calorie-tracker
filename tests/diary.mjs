@@ -403,6 +403,12 @@ test('deleting a food forgets the pick and count, and keeps what was learned abo
   assert.deepEqual(d.withoutFood(other, 'mine-1'), other);
 });
 
+test('logging a food again on another day leaves its photo behind', () => {
+  const [c] = d.copyEntries([{ id: 'a', at: 1, date: '2026-12-22', meal: 'Lunch', photo: 'p', qty: 2 }], '2026-12-23');
+  assert.ok(!('photo' in c));
+  assert.equal(c.qty, 2);
+});
+
 test('a misread label is noticed, and an ordinary one is not', () => {
   assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 8, fiber: 4 }), false);
   assert.equal(d.labelDoubt({ kcal: 90, protein: 2, carbs: 24, fat: 3, fiber: 15 }), false, 'high fiber');

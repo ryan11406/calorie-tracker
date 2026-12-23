@@ -205,7 +205,8 @@ export function quickFood(nutrients, name) {
   return { id: 'quick-' + crypto.randomUUID(), name: name || 'Quick add', source: 'Quick add', nutrients: clean(nutrients), servings: [{ label: 'serving', factor: 1 }] };
 }
 
-export const copyEntries = (entries, date, meal) => entries.map((e, i) => ({ ...e, id: crypto.randomUUID(), at: Date.now() + i, date, meal: meal || e.meal }));
+// A copy is a different meal, so it doesn't carry the photo.
+export const copyEntries = (entries, date, meal) => entries.map(({ photo, ...e }, i) => ({ ...e, id: crypto.randomUUID(), at: Date.now() + i, date, meal: meal || e.meal }));
 
 // How much of a marinade ends up in the food. Meat takes up a few percent of its own raw weight
 // (3 to 4% for chicken in lab studies), so the rest of a drained marinade isn't eaten.

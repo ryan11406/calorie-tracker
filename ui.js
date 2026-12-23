@@ -331,10 +331,72 @@ function drawDay() {
         el('h2', {}, name, el('span', { className: 'small', textContent: items.length ? `${total.partial.has('kcal') ? 'at least ' : ''}${whole(total.sum.kcal)} cal${total.sum.protein === undefined ? '' : ` · ${total.partial.has('protein') ? '≥' : ''}${whole(total.sum.protein)} g protein`}` : 'Nothing yet' })),
         button('⋯', () => mealMenu(name, items), 'round quiet', `More for ${name}`),
         button('+', () => { meal = name; showTab('add'); }, 'round', `Add to ${name}`)),
-      items.map((e) => el('button', { type: 'button', className: 'item', onclick: () => editEntry(e) },
-        el('span', {}, e.food.name, el('span', { className: 'small', textContent: `${d.amountText(e)} · ${e.estimate ? (e.estimate === 'said' ? 'described · ' : 'photo estimate · ') : ''}${e.food.source}` })),
+      items.map((e) => el('button', { type: 'button', className: `item${e.photo ? ' pictured' : ''}`, onclick: () => editEntry(e) },
+        e.photo ? thumbOf(e.photo) : null, el('span', {}, e.food.name, el('span', { className: 'small', textContent: `${d.amountText(e)} · ${e.estimate ? (e.estimate === 'said' ? 'described · ' : 'photo estimate · ') : ''}${e.food.source}` })),
         el('span', kcalText(d.entryNutrients(e))))));
   }));
+}
+
+// ---- Photos of what you logged: kept on this phone only, one per plate ----
+const thumbs = new Map();
+function thumbOf(id) {
+  const img = el('img', { className: 'thumb', alt: '', hidden: !thumbs.has(id) });
+  if (thumbs.has(id)) img.src = thumbs.get(id);
+  else {
+    store.one('photos', id).then((p) => {
+      if (!p) return;
+      thumbs.set(id, `data:image/jpeg;base64,${p.thumb}`);
+      img.src = thumbs.get(id);
+      img.hidden = false;
+    }).catch(() => {});
+  }
+  return img;
+}
+async function keepPhoto(picture) {
+  const id = crypto.randomUUID();
+  await store.put('photos', { id, at: Date.now(), ...picture });
+  return id;
+}
+// Photos nothing points to any more: a cleared plate, or an entry you deleted. Only at launch, so Undo keeps its photo.
+async function tidyPhotos() {
+  const used = new Set([...state.entries, ...state.tray].map((x) => x.photo));
+  for (const id of await store.ids('photos')) if (!used.has(id)) await store.remove('photos', id);
+}
+const pictureOf = async (id) => { const p = await store.one('photos', id).catch(() => null); return p ? `data:image/jpeg;base64,${p.image}` : null; };
+// The whole plate: the photo, what it added up to, and each food from it.
+async function photoSheet(id, back) {
+  const src = await pictureOf(id);
+  const items = state.entries.filter((e) => e.photo === id).sort((a, b) => a.at - b.at);
+  if (!src || !items.length) return;
+  const { sum, partial } = d.totals(items);
+  const day = new Date(`${items[0].date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  subSheet(back, `${items[0].meal}, ${day}`, el('img', { className: 'shot', src, alt: 'Your photo of this meal' }),
+    el('div', { className: 'preview' }, el('strong', `${partial.has('kcal') ? 'at least ' : ''}${whole(sum.kcal)} cal`),
+      el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])} g`))))),
+    items.map((e) => el('button', { type: 'button', className: 'item', onclick: () => editEntry(e) }, el('span', {}, e.food.name, el('span', { className: 'small', textContent: d.amountText(e) })), el('span', kcalText(d.entryNutrients(e))))),
+    button('Delete photo', async () => {
+      if (!confirm('Delete this photo? The foods stay in your diary.')) return;
+      $('sheet').close();
+      await put('entries', ...items.map(({ photo, ...e }) => e));
+      await store.remove('photos', id);
+      thumbs.delete(id);
+      await changed();
+      toast('Photo deleted.');
+    }, 'danger wide'));
+}
+async function drawPhotoCount() {
+  const count = (await store.ids('photos')).length;
+  $('photos-kept').hidden = !count;
+  $('photos-kept').replaceChildren(el('span', { className: 'small', textContent: `${count} meal photo${count === 1 ? '' : 's'} kept on this phone` }), button('Delete all', async () => {
+    if (!confirm('Delete every meal photo? Your diary and its numbers stay.')) return;
+    await put('entries', ...state.entries.filter((e) => e.photo).map(({ photo, ...e }) => e));
+    await saveTray(state.tray.map(({ photo, ...i }) => i));
+    await store.clear('photos');
+    thumbs.clear();
+    await changed();
+    drawPhotoCount();
+    toast('Photos deleted.');
+  }, 'danger'));
 }
 
 function mealMenu(name, items) {
@@ -420,7 +482,7 @@ async function logTray(inMeal = meal) {
   const now = Date.now();
   const items = state.tray;
   if (!items.length) return;
-  const entries = items.map((i, n) => ({ ...d.makeEntry(i.food, i.unit, i.qty, date, inMeal, crypto.randomUUID(), now + n), serving: i.serving, ...(i.estimate ? { estimate: i.estimate, asked: i.asked } : {}) }));
+  const entries = items.map((i, n) => ({ ...d.makeEntry(i.food, i.unit, i.qty, date, inMeal, crypto.randomUUID(), now + n), serving: i.serving, ...(i.estimate ? { estimate: i.estimate, asked: i.asked } : {}), ...(i.photo ? { photo: i.photo } : {}) }));
   const before = state.lessons;
   const lessons = items.reduce(d.learn, before);
   if (lessons !== before) await store.set('lessons', lessons);
@@ -526,7 +588,7 @@ async function replaceItem(i, food) {
   const now = state.tray.find((x) => x.key === i.key) || i;
   // A weight you already typed stays when only the food was wrong.
   const kept = (next) => (now.byWeight && next.byWeight && amountChanged(now) ? { ...next, qty: Math.round(d.itemGrams(now)) } : next);
-  await saveTray(state.tray.map((x) => (x.key === i.key ? { ...kept(guessItem({ kind: i.estimate, name: i.asked, said: i.said, grams: i.grams, count: i.count, exact: i.exact, confidence: i.confidence, hidden: i.hidden }, food)), swapped: true, key: x.key } : x)));
+  await saveTray(state.tray.map((x) => (x.key === i.key ? { ...kept(guessItem({ kind: i.estimate, name: i.asked, said: i.said, grams: i.grams, count: i.count, exact: i.exact, confidence: i.confidence, hidden: i.hidden, photo: i.photo }, food)), swapped: true, key: x.key } : x)));
 }
 
 // Choose a food from every source. Used when a photo match is wrong or missing.
@@ -580,7 +642,7 @@ function guessItem(f, food) {
   const start = byWeight ? Math.round(grams * by) : usual ?? Math.round(count * 100) / 100;
   const hidden = f.hidden?.length ? `may include ${f.hidden.slice(0, 3).join(', ')}` : '';
   return toItem(food, byWeight ? g : 0, start, {
-    estimate: f.kind, byWeight, asked: f.name, said: f.said, grams, count, exact: f.exact, shown: start, confidence: f.confidence, hidden: f.hidden,
+    estimate: f.kind, byWeight, asked: f.name, said: f.said, grams, count, exact: f.exact, shown: start, confidence: f.confidence, hidden: f.hidden, ...(f.photo ? { photo: f.photo } : {}),
     guess: [f.kind === 'said' ? `“${f.said || f.name}”` : `photo: ${f.name}${f.confidence ? `, ${Math.round(f.confidence * 100)}% sure` : ''}`, by === 1 ? '' : `${by > 1 ? 'raised' : 'lowered'} from ${Math.round(grams)} g, going by your corrections`, usual ? 'the amount you set last time' : '', hidden].filter(Boolean).join(' · '),
   });
 }
@@ -626,7 +688,12 @@ async function place(foods, question = '', note = '') {
   openTray();
   return seen.length;
 }
-export const fromPhoto = ({ foods = [], question }) => place(foods.map((f) => ({ ...f, kind: 'photo' })), question);
+export async function fromPhoto({ foods = [], question }, picture) {
+  let photo;
+  // A full phone shouldn't stop you logging the food.
+  if (picture && foods.length) try { photo = await keepPhoto(picture); } catch { toast('The photo couldn’t be saved, but the foods are here.'); }
+  return place(foods.map((f) => ({ ...f, kind: 'photo', photo })), question);
+}
 
 // A meal in your own words, typed or dictated. If Google can't help, the phone reads it alone.
 async function describeMeal(text) {
@@ -675,7 +742,7 @@ function servingGrams(food, count = 1) {
   return grams < 100 ? Math.round(grams * 10) / 10 : Math.round(grams);
 }
 
-function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, star, extra = [] }) {
+function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, star, top, extra = [] }) {
   // Grams are always offered. If the weight isn't known yet, picking grams asks for it once.
   const base = food;
   const needsWeight = food.id !== 'water' && d.gramUnit(food) < 0;
@@ -730,7 +797,7 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', l
   };
   qtyBox.oninput = draw;
   draw();
-  sheet(title, el('div', { className: 'pair named' }, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })), star),
+  sheet(title, top, el('div', { className: 'pair named' }, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })), star),
     food.brief ? el('p', { className: 'small', textContent: `Calories and macros only.${food.why ? ` ${food.why}` : ''}` }) : null,
     preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, hideMeal ? null : field('Meal', mealBox),
     el('div', { className: 'row' }, ...[[label, save, ''], ...(also ? [[also.label, also.save, 'quiet']] : [])].map(([text, run, look]) => button(text, async () => {
@@ -824,7 +891,9 @@ async function editEntry(asked) {
   const e = asked.food === food ? asked : state.entries.find((x) => x.id === asked.id);
   if (!e) return;
   const isWater = e.meal === 'Water';
+  const src = e.photo ? await pictureOf(e.photo) : null;
   amountSheet(e.food, {
+    top: src ? el('button', { type: 'button', className: 'shot-button', ariaLabel: 'See the whole photo and everything in it', onclick: () => photoSheet(e.photo, () => editEntry(e)) }, el('img', { className: 'shot low', src, alt: 'Your photo of this meal' })) : null,
     unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', label: 'Save', replacing: e.id,
     save: async (unit, qty, m, food) => { await put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
     also: isWater ? null : { label: 'Swap food', save: (unit, qty, m, food) => swapEntry({ ...e, food, unit, qty, meal: m }, e) },
@@ -1660,6 +1729,7 @@ export function showTab(name) {
   }
   drawTray();
   if (name === 'today') keepPage();
+  if (name === 'more') drawPhotoCount();
   if (name === 'add') { openTool(null); drawFinder(); }
   scrollTo(0, 0);
   if (name === 'metrics') { drawMetrics(); history(); }
@@ -1669,6 +1739,7 @@ export async function start(callHelper) {
   api = callHelper;
   await loadDetails();
   await load();
+  tidyPhotos().catch(() => {});
   for (const view of ['today', 'metrics', 'add', 'more']) $('nav-' + view).onclick = () => { if (view === 'add') meal = mealNow();
     // Tapping Today while already there goes back to today's date.
     if (view === 'today' && !$('view-today').hidden && date !== localDate()) { date = localDate(); drawDay(); }

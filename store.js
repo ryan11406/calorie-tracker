@@ -3,12 +3,13 @@
 export const DATA_STORES = ['entries', 'foods', 'meals', 'burns', 'weights'];
 let db;
 const open = () => db || (db = new Promise((resolve, reject) => {
-  const r = indexedDB.open('calorie-tracker', 5);
+  const r = indexedDB.open('calorie-tracker', 6);
   r.onupgradeneeded = () => {
     const have = r.result.objectStoreNames;
     if (!have.contains('settings')) r.result.createObjectStore('settings');
     // 'short' holds FatSecret details for under 24 hours. It is never backed up.
-    for (const name of [...DATA_STORES, 'short']) if (!have.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' });
+    // 'photos' holds pictures of logged meals. They stay on this phone and aren't backed up.
+    for (const name of [...DATA_STORES, 'short', 'photos']) if (!have.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' });
   };
   r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
   r.onerror = () => { db = null; reject(r.error); };
@@ -25,6 +26,9 @@ async function run(names, mode, fn) {
 
 export const get = (key) => run('settings', 'readonly', (t) => t.objectStore('settings').get(key));
 export const set = (key, value) => run('settings', 'readwrite', (t) => t.objectStore('settings').put(value, key));
+export const one = (name, id) => run(name, 'readonly', (t) => t.objectStore(name).get(id));
+export const ids = (name) => run(name, 'readonly', (t) => t.objectStore(name).getAllKeys());
+export const clear = (name) => run(name, 'readwrite', (t) => { t.objectStore(name).clear(); });
 export const all = (name) => run(name, 'readonly', (t) => t.objectStore(name).getAll());
 export const put = (name, ...rows) => run(name, 'readwrite', (t) => { rows.forEach((r) => t.objectStore(name).put(r)); });
 export const remove = (name, id) => run(name, 'readwrite', (t) => { t.objectStore(name).delete(id); });

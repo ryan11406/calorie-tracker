@@ -59,7 +59,7 @@
   </section>
   <section id="tool-photo" hidden>
     <h2>Food photo <span id="dot-photo" class="dot"></span></h2>
-    <p class="small">The photo goes to Google's free Gemini tier. People at Google may review it, so keep faces and papers out.</p>
+    <p class="small">The photo goes to Google's free Gemini tier. People at Google may review it, so keep faces and papers out. A copy stays on this phone with what you log.</p>
     <label class="button">Take or choose a photo<input id="meal" type="file" accept="image/*" hidden></label>
     <div id="out-photo" class="out" aria-live="polite"></div>
     <div id="lessons" class="pair"></div>
@@ -102,11 +102,12 @@
   </section>
   <section>
     <h2>Privacy</h2>
-    <p class="small">Your diary stays on this phone. What leaves it: barcode numbers (to Open Food Facts), food photos, label photos, meals you describe and recipes (to Google Gemini), what you type in food search (to FatSecret), and encrypted backups (to your helper). Basic foods: USDA FoodData Central. Barcode data: <a href="https://world.openfoodfacts.org" rel="noreferrer">Open Food Facts</a> (ODbL).</p>
+    <p class="small">Your diary and meal photos stay on this phone. Photos aren’t in backups. What leaves it: barcode numbers (to Open Food Facts), a copy of each food photo or label photo you scan, meals you describe and recipes (to Google Gemini), what you type in food search (to FatSecret), and encrypted backups (to your helper). Basic foods: USDA FoodData Central. Barcode data: <a href="https://world.openfoodfacts.org" rel="noreferrer">Open Food Facts</a> (ODbL).</p>
+    <div id="photos-kept" class="pair" hidden></div>
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
   </section>
-  <footer class="small">Version 35 · <a href="privacy.html">Privacy policy</a></footer>
+  <footer class="small">Version 36 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav>
