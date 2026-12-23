@@ -238,6 +238,8 @@ dialog .wide + .wide { margin-top:10px; }
 @media (max-width:360px) { #tools { gap:4px; } #tools button { font-size:.65rem; } }
 #lessons:empty { display:none; }
 #lessons { margin-top:10px; }
+.owned { padding-bottom:8px; }
+.owned p { margin:0; }
 .lesson { padding:10px 0; }
 .small.bad { color:var(--bad); }
 .small.bad button { margin-top:8px; }

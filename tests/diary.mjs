@@ -395,6 +395,14 @@ test('your own foods are found when misspelled or missing a word, and others sta
   assert.deepEqual(d.searchOwn([own('Beer')], ''), []);
 });
 
+test('deleting a food forgets the pick and count, and keeps what was learned about weights', () => {
+  const l = (more) => ({ kind: 'photo', name: 'pie', logs: [], foodId: 'mine-1', ...more });
+  assert.deepEqual(d.withoutFood([l({ pick: { id: 'mine-1' } }), l({ amount: 2 })], 'mine-1'), []);
+  assert.deepEqual(d.withoutFood([l({ logs: [0.4], pick: { id: 'mine-1' }, amount: 2 })], 'mine-1'), [l({ logs: [0.4], foodId: '' })]);
+  const other = [l({ foodId: 'x', pick: { id: 'x' } })];
+  assert.deepEqual(d.withoutFood(other, 'mine-1'), other);
+});
+
 test('a misread label is noticed, and an ordinary one is not', () => {
   assert.equal(d.labelDoubt({ kcal: 230, protein: 3, carbs: 37, fat: 8, fiber: 4 }), false);
   assert.equal(d.labelDoubt({ kcal: 90, protein: 2, carbs: 24, fat: 3, fiber: 15 }), false, 'high fiber');

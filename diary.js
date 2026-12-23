@@ -567,6 +567,16 @@ export function learnSwap(lessons, entry, food) {
   return learn(lessons, { estimate: entry.estimate, asked, byWeight: true, swapped: true, food, unit: 0, qty: 1 });
 }
 
+// A deleted food is no longer picked for you. What was learned about weights stays: that's about the photo, not the food.
+export function withoutFood(lessons, id) {
+  return lessons.flatMap((l) => {
+    if (l.foodId !== id && l.pick?.id !== id) return [l];
+    const { pick, amount, foodId, ...rest } = l;
+    const kept = { ...rest, foodId: foodId === id ? '' : foodId, ...(pick && pick.id !== id ? { pick } : {}), ...(amount && foodId !== id ? { amount } : {}) };
+    return kept.logs.length || kept.pick || kept.amount ? [kept] : [];
+  });
+}
+
 // A label's calories should be close to what its protein, carbs and fat add up to.
 export function labelDoubt({ kcal, protein, carbs, fat, fiber = 0 }) {
   if ([kcal, protein, carbs, fat].some((v) => v === undefined)) return false;

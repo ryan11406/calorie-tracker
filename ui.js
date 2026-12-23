@@ -29,7 +29,7 @@ const num = (input) => (input.value.trim() === '' ? undefined : Number(input.val
 
 let api;
 let date = localDate();
-let state = { entries: [], foods: [], meals: [], burns: [], weights: [], tray: [], lessons: [], targets: null, profile: null };
+let state = { entries: [], foods: [], meals: [], burns: [], weights: [], tray: [], lessons: [], gone: new Set(), targets: null, profile: null };
 let generic = null;
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 && h >= 17 ? 'Dinner' : 'Snacks'; };
 let meal = mealNow();
@@ -38,12 +38,15 @@ async function load() {
   const [entries, foods, meals, burns, weights, targets, profile] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile')]);
   const tray = (await store.get('tray')) || [];
   const lessons = (await store.get('lessons')) || [];
+  // Foods you deleted. Adding one again, such as by its barcode, brings it back.
+  const saved = new Set(foods.map((f) => f.id));
+  const gone = new Set(((await store.get('gone')) || []).filter((id) => !saved.has(id)));
   // Profiles saved before goal weight existed have no goalLb and wait for the form.
   state = {
     entries: entries.map((e) => d.fillItem(e, details)), foods: foods.map((f) => d.fillFood(f, details)),
     meals: meals.map((m) => ({ ...m, items: m.items.map((i) => d.fillItem(i, details)) })),
     tray: tray.map((i) => d.fillItem(i, details)),
-    lessons, burns, weights, targets, profile: profile?.goalLb ? profile : null,
+    lessons, gone, burns, weights, targets, profile: profile?.goalLb ? profile : null,
   };
 }
 
@@ -132,6 +135,8 @@ function subSheet(back, title, ...content) {
 
 // ---- Today ----
 const dayEntries = (day = date) => state.entries.filter((e) => e.date === day).sort((a, b) => a.at - b.at);
+// The diary keeps foods you've deleted, but they're no longer suggested, searched or matched to photos.
+const offered = () => state.entries.filter((e) => !state.gone.has(e.food.id));
 const shift = (day, by) => { const [y, m, dd] = day.split('-').map(Number); return localDate(new Date(y, m - 1, dd + by)); };
 const kcalText = (n) => (n.kcal === undefined ? '? cal' : `${Math.round(n.kcal)} cal`);
 
@@ -536,7 +541,7 @@ function pickFood(query, onPick, { local = false, back = openTray } = {}) {
     const run = ++turn;
     const q = box.value.trim();
     // Yours come first: saved foods, then ones you logged with Quick add. An empty box lists them all, newest first.
-    const logged = d.recents(state.entries, 200).map((e) => e.food).filter((f) => f.id.startsWith('quick-'));
+    const logged = d.recents(offered(), 200).map((e) => e.food).filter((f) => f.id.startsWith('quick-'));
     const yours = [...new Map([...state.foods.filter((f) => !f.waiting && (!local || !d.isRemote(f))), ...logged].map((f) => [f.id, f])).values()];
     const own = q ? d.searchOwn(yours, q, local ? 15 : 8) : yours.sort((a, b) => (b.made || 0) - (a.made || 0)).slice(0, 30);
     const seen = new Set(own.map((f) => f.id));
@@ -579,7 +584,7 @@ function guessItem(f, food) {
     guess: [f.kind === 'said' ? `“${f.said || f.name}”` : `photo: ${f.name}${f.confidence ? `, ${Math.round(f.confidence * 100)}% sure` : ''}`, by === 1 ? '' : `${by > 1 ? 'raised' : 'lowered'} from ${Math.round(grams)} g, going by your corrections`, usual ? 'the amount you set last time' : '', hidden].filter(Boolean).join(' · '),
   });
 }
-const localFood = async (id) => [...state.foods, ...state.entries.map((e) => e.food), ...await genericFoods()].find((x) => x.id === id) || null;
+const localFood = async (id) => [...state.foods, ...offered().map((e) => e.food), ...await genericFoods()].find((x) => x.id === id) || null;
 // The food you swapped in last time, if you've corrected this one before.
 async function taughtFood(f) {
   const pick = d.lessonFor(state.lessons, f.kind, f.name)?.pick;
@@ -591,7 +596,7 @@ async function taughtFood(f) {
 async function matchFood(f) {
   const taught = await taughtFood(f);
   if (taught) return taught;
-  const past = d.recents(state.entries, 200).map((e) => e.food).filter((x) => !x.waiting);
+  const past = d.recents(offered(), 200).map((e) => e.food).filter((x) => !x.waiting);
   const near = d.search([...state.foods.filter((x) => !x.waiting), ...past], f.name, 5).map((food) => ({ food, score: d.relevance(f.name, { name: food.name, boost: 0.5 }) }));
   near.push(...d.search(await genericFoods(), f.name, 10).map((food) => ({ food, score: d.relevance(f.name, { name: food.name, boost: 0.2 }) })));
   if (await connected()) {
@@ -784,7 +789,32 @@ export async function addFood(asked, onDone) {
     save: async (unit, qty, m, weighed) => { meal = m; await log(weighed, unit, qty, m); onDone?.(); },
     also: { label: 'Add to plate', save: async (unit, qty, m, weighed) => { meal = m; await trayAdd(toItem(weighed, unit, qty)); drawFinder(); onDone?.(); } },
     star: starButton(food, fav),
-    extra: food.recipe ? [button('Edit recipe', () => recipeSheet(structuredClone(food.recipe)))] : [],
+    extra: [food.recipe ? button('Edit recipe', () => recipeSheet(structuredClone(food.recipe))) : null,
+      isMine(food) && state.foods.some((f) => f.id === food.id) ? button('Delete', () => deleteFood(food), 'danger', `Delete ${food.name}`) : null],
+  });
+}
+
+const isMine = (food) => food.source.startsWith('My ');
+async function deleteFood(food) {
+  const row = state.foods.find((f) => f.id === food.id);
+  if (!row || !confirm(`Delete ${row.recipe ? 'the recipe ' : ''}“${row.name}”? Days you already logged it stay as they are.`)) return;
+  const { lessons } = state;
+  const goneBefore = (await store.get('gone')) || [];
+  const draft = unfinished?.id === row.id ? unfinished : null;
+  $('sheet').close();
+  await store.set('gone', [...new Set([...goneBefore, row.id])]);
+  await store.set('lessons', d.withoutFood(lessons, row.id));
+  await store.remove('foods', row.id);
+  if (draft) await keepDraft(null);
+  await changed();
+  drawLessons();
+  toast(`Deleted ${row.name}.`, async () => {
+    await put('foods', row);
+    await store.set('gone', goneBefore);
+    await store.set('lessons', lessons);
+    if (draft) await keepDraft(draft);
+    await changed();
+    drawLessons();
   });
 }
 
@@ -856,6 +886,8 @@ function undoWater() {
 
 // ---- Add ----
 let tab = 'usual';
+// My foods shows × in place of + while you're deleting.
+let pruning = false;
 async function genericFoods() {
   if (generic) return generic;
   try {
@@ -927,7 +959,7 @@ function watchFinger() {
 async function searchAll(q, run, out) {
   const mine = d.searchOwn(state.foods, q);
   const seen = new Set(mine.map((f) => f.id));
-  const past = d.search(d.recents(state.entries).map((e) => e.food), q).filter((f) => !seen.has(f.id));
+  const past = d.search(d.recents(offered()).map((e) => e.food), q).filter((f) => !seen.has(f.id));
   past.forEach((f) => seen.add(f.id));
   const usda = d.search(await genericFoods(), q);
   await still();
@@ -1092,7 +1124,7 @@ async function drawFinder() {
     await drawFits(run, out);
     return;
   } else if (tab === 'usual') {
-    rows = d.usual(state.entries, meal, localDate()).map((e) => again(e));
+    rows = d.usual(offered(), meal, localDate()).map((e) => again(e));
   } else if (tab === 'yesterday') {
     const before = dayEntries(shift(date, -1)).filter((e) => e.meal !== 'Water');
     const same = before.filter((e) => e.meal === meal);
@@ -1101,7 +1133,14 @@ async function drawFinder() {
   } else if (tab === 'favorites') {
     rows = state.foods.filter((f) => f.favorite).map((f) => foodRow(f));
   } else if (tab === 'mine') {
-    rows = state.foods.filter((f) => f.source.startsWith('My ')).map((f) => foodRow(f));
+    const own = state.foods.filter(isMine).sort((a, b) => a.name.localeCompare(b.name));
+    if (!own.length) pruning = false;
+    rows = own.length ? [el('div', { className: 'pair owned' }, say(pruning ? 'Tap × to delete.' : `${own.length} saved`), button(pruning ? 'Done' : 'Edit', () => { pruning = !pruning; drawFinder(); }, 'quiet', pruning ? 'Done deleting' : 'Delete foods and recipes')),
+      ...own.map((f) => {
+        const row = foodRow(f);
+        if (pruning) row.lastChild.replaceWith(button('×', () => deleteFood(f), 'round quiet', `Delete ${f.name}`));
+        return row;
+      })] : [];
   } else {
     rows = state.meals.map((m) => el('div', { className: 'pair' },
       el('button', { type: 'button', className: 'item', onclick: () => mealSheet(m) }, el('span', {}, m.name, el('span', { className: 'small', textContent: `${m.items.length} foods` }))),
@@ -1118,7 +1157,7 @@ async function drawFits(run, out) {
   const list = await genericFoods();
   if (run !== finderRun) return;
   const simple = d.SIMPLE.map(([name, count]) => [list.find((f) => f.name === name), count]).filter(([f]) => f);
-  const rows = d.fitting({ ...state, simple, meal, today: localDate(), left }).slice(0, 30);
+  const rows = d.fitting({ ...state, entries: offered(), simple, meal, today: localDate(), left }).slice(0, 30);
   const head = left.kcal < 50 ? 'You’re about at your calories for the day, so there’s nothing to suggest.'
     : `${whole(left.kcal)} cal${left.protein >= 5 ? ` and ${whole(left.protein)} g protein` : ''} left. These fit, best first.`;
   const plus = (items) => async () => { await trayAdd(...items.map((i) => toItem(i.food, i.unit, i.qty, { serving: i.serving }))); drawFinder(); };
@@ -1459,7 +1498,7 @@ const payload = async () => {
   const data = {};
   for (const n of store.DATA_STORES) data[n] = await store.all(n);
   // The helper address and access code are deliberately left out.
-  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, chains: await store.get('chains') || null, lessons: await store.get('lessons') || null } };
+  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, chains: await store.get('chains') || null, lessons: await store.get('lessons') || null, gone: await store.get('gone') || null } };
 };
 const note = (text, bad) => { $('out-backup').textContent = text; $('out-backup').classList.toggle('bad', !!bad); };
 
@@ -1494,7 +1533,7 @@ async function restore(text) {
   const found = await unseal(text, $('phrase').value);
   const count = found.data.entries.length;
   if (!confirm(`Replace everything in this app with the backup from ${new Date(found.made).toLocaleString()} (${count} diary entries)?`)) return;
-  const settings = Object.fromEntries(Object.entries(found.settings || {}).filter(([k, v]) => ['profile', 'targets', 'chains', 'lessons'].includes(k) && v));
+  const settings = Object.fromEntries(Object.entries(found.settings || {}).filter(([k, v]) => ['profile', 'targets', 'chains', 'lessons', 'gone'].includes(k) && v));
   await store.replaceAll(found.data, settings);
   await store.set('dirty', Date.now());
   await load();
@@ -1595,6 +1634,7 @@ async function showLessons(refresh = true) {
 }
 
 // ---- Screens ----
+let mineOpen = false;
 export function openTool(name) {
   for (const b of $('tools').children) {
     const on = b.dataset.tool === name;
@@ -1602,6 +1642,10 @@ export function openTool(name) {
     const box = $('tool-' + b.dataset.tool);
     if (box) box.hidden = !on;
   }
+  // My own opens on your foods, and leaves the list as it was before.
+  const mine = name === 'new';
+  pruning = false;
+  if (mine !== mineOpen) { tab = mine ? 'mine' : tab === 'mine' ? 'usual' : tab; mineOpen = mine; if (!dining && name !== 'restaurant') drawFinder(); $('tabs').scrollLeft = mine ? $('tabs').scrollWidth : 0; }
   const was = dining;
   dining = name === 'restaurant';
   if (name === 'describe') $('describe-text').focus();
@@ -1651,7 +1695,7 @@ export async function start(callHelper) {
     if ($('find').value.trim() && $('find').value.trim() === drawnQuery) return;
     drawFinder();
   };
-  for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; $('find').value = ''; drawFinder(); };
+  for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; pruning = false; $('find').value = ''; drawFinder(); };
   $('describe-go').onclick = async () => { const box = $('describe-text'); if (await runDescribe(box.value.trim(), $('out-describe'), [$('describe-go')])) box.value = ''; };
   $('quick-add').onclick = () => quickAdd();
   $('tray-open').onclick = openTray;

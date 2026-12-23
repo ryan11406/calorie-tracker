@@ -1,6 +1,6 @@
 // Keeps the app on the phone so it opens with no signal.
 // Change this number whenever any app file changes.
-const VERSION = 'calorie-app-34';
+const VERSION = 'calorie-app-35';
 // Pinned third-party files, kept across app updates.
 const LIB = 'calorie-app-lib';
 const FILES = ['./', 'index.html', 'privacy.html', 'style.css', 'app.js', 'food.js', 'store.js', 'diary.js', 'recipe.js', 'ui.js', 'backup.js', 'metrics.js', 'scanner.js', 'data/generic.json', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
