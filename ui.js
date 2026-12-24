@@ -294,9 +294,7 @@ function keepPage() { const pages = $('pages'); if (pages?.clientWidth) pages.sc
 
 const burnFor = (day) => state.burns.find((b) => b.id === day);
 const planFor = (day) => d.planOn(state, day);
-const targetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day), day); };
-// The same without the change for a higher or lower day of the week.
-const flatTargetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day)); };
+const targetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day)); };
 const row = (label, value, note) => el('div', { className: 'line' }, el('span', {}, label, note ? el('span', { className: 'small', textContent: note }) : null), el('span', value));
 
 const workoutName = (w) => w.name.replace(/_/g, ' ').replace(/^([A-Z ]+)$/, (x) => x[0] + x.slice(1).toLowerCase());
@@ -307,7 +305,7 @@ function drawBurn() {
   if (!workouts.length) return;
   const { profile: p, targets } = planFor(date);
   const { above } = p ? d.energy(p, burnFor(date)) : { above: 0 };
-  const raised = targets?.kcal && p?.addBurned ? flatTargetsFor(date).kcal - (targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : targets.kcal) : 0;
+  const raised = targets?.kcal && p?.addBurned ? targetsFor(date).kcal - (targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : targets.kcal) : 0;
   const note = !targets?.kcal ? 'Set your targets to have these raise your goal' : !p?.addBurned ? 'Not added to your goal. You can turn that on in Settings.' : raised >= 1 ? `Goal raised by ${whole(raised)} cal` : above > 0 ? 'Your goal stays at the safe minimum' : 'Goal not raised yet: activity is still within your baseline';
   $('burn').replaceChildren(el('div', { className: 'pair' }, el('h2', {}, 'Workouts', el('span', { className: 'small', textContent: note })), button('Details', burnSheet, 'quiet')),
     ...workouts.map((w) => row(workoutName(w), w.kcal ? `${whole(w.kcal)} cal` : 'No calories recorded', `${w.minutes} min`)));
@@ -326,17 +324,16 @@ function burnSheet() {
   const e = d.energy(p, burn);
   const plan = d.plan(p);
   const t = targetsFor(date);
-  const flat = flatTargetsFor(date);
   const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
   const base = targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), p.burnFix ? 'resting + baseline, corrected' : 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : targets ? [row('Your own target', whole(targets.kcal))] : [];
-  const floorNote = targets?.auto && plan.change < 0 && flat.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
+  const floorNote = targets?.auto && plan.change < 0 && t.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
   sheet(`Burned ${whole(e.total)} cal`, el('p', { className: 'small', textContent: synced }), el('div', { className: 'keyed' },
     el('i', { className: 'rest' }), row('Resting (BMR)', whole(e.bmr)),
     el('i', { className: 'move' }), row('Baseline activity left', whole(e.adjusted), `${whole(e.baseline)} at the start of the day`),
     el('i', { className: 'move' }), row('Activity from Google Health', whole(e.tracker), 'outside workouts'),
     el('i', { className: 'work' }), row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${workoutName(w)}, ${w.minutes} min`).join(' · ')),
     e.fix ? [el('i', { className: 'other' }), row('Correction from your weigh-ins', signed(e.fix), 'set at a weekly check-in')] : null),
-    targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, t.kcal !== flat.kcal ? row(t.kcal > flat.kcal ? 'Higher day' : 'Lower day', signed(t.kcal - flat.kcal), 'same total over the week') : null, row('Target for this day', whole(t.kcal))) : null,
+    targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null,
     el('div', { className: 'row' }, refresh));
 }
 
@@ -1921,7 +1918,6 @@ async function drawProfile() {
       // Left as suggested, calories keep following the plan. A typed number stays fixed.
       const from = suggested || (state.targets?.auto ? state.targets : null);
       chosen.auto = !!from && chosen.kcal === from.kcal;
-      if (state.targets?.shift) chosen.shift = state.targets.shift;
       await savePlan(suggested?.profile || state.profile, chosen);
       await changed();
       await drawProfile();
@@ -1945,7 +1941,6 @@ async function drawProfile() {
       showEdit(r.targets);
     }, ''));
   $('profile').replaceChildren(about, out, el('details', { open: true }, el('summary', 'Daily targets'), edit));
-  drawShift();
   drawStatus();
 }
 // Back to the plain estimate.
@@ -1958,38 +1953,6 @@ async function clearFix() {
   toast('Correction removed.');
 }
 
-// More on some days of the week, less on the others, for the same total.
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-function drawShift() {
-  const box = $('day-shift');
-  const { targets, profile } = state;
-  if (!targets?.kcal) { box.replaceChildren(say('Set your targets first.')); return; }
-  const floor = d.calorieFloor(profile?.sex || 'male');
-  let days = [...(targets.shift?.days || [])];
-  const extra = select([100, 150, 200, 250, 300, 400, 500, 600].map((n) => [n, `${n} calories more`]), targets.shift?.extra || 300);
-  const out = el('p', { className: 'small' });
-  const draw = () => {
-    const shift = { days, extra: Number(extra.value) };
-    const at = (on) => targets.kcal + d.shiftFor(shift, targets.kcal, floor, WEEKDAYS.findIndex((_, i) => days.includes(i) === on));
-    const most = days.length && days.length < 7 && d.shiftFor(shift, targets.kcal, floor, days[0]) < shift.extra;
-    out.textContent = !days.length ? 'Pick the days you want to eat more. The other days drop a little, so the week adds up the same.'
-      : days.length > 6 ? 'Leave at least one day unpicked.'
-        : `${WEEKDAYS.filter((_, i) => days.includes(i)).join(', ')}: ${whole(at(true))} cal. Other days: ${whole(at(false))}.${most ? ` That’s the most it can move without going under ${whole(floor)} on the others.` : ''} Protein stays the same, and activity still adds on top.`;
-  };
-  const chips = WEEKDAYS.map((name, i) => { const b = button(name, () => { days = days.includes(i) ? days.filter((x) => x !== i) : [...days, i].sort(); b.setAttribute('aria-pressed', String(days.includes(i))); draw(); }, 'chip'); b.setAttribute('aria-pressed', String(days.includes(i))); return b; });
-  extra.onchange = draw;
-  draw();
-  const keep = async (shift) => {
-    const { shift: old, ...rest } = state.targets;
-    await savePlan(state.profile, shift ? { ...rest, shift } : rest);
-    await changed();
-    drawShift();
-    toast(shift ? 'Higher days saved.' : 'Every day has the same target again.');
-  };
-  box.replaceChildren(el('div', { className: 'week' }, chips), field('On those days', extra), out,
-    el('div', { className: 'row' }, button('Save', () => { if (days.length && days.length < 7) keep({ days, extra: Number(extra.value) }); }, ''), targets.shift ? button('Turn off', () => keep(null)) : null));
-}
-
 // What each Settings group is set to, readable without opening it.
 async function drawStatus() {
   if ($('view-more').hidden) return;
@@ -1997,7 +1960,6 @@ async function drawStatus() {
   const when = (at) => new Date(at).toLocaleString(undefined, localDate(new Date(at)) === localDate() ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' });
   const [lock, backed, synced, url, code] = await Promise.all(['backupKey', 'backupAt', 'syncAt', 'url', 'code'].map(store.get));
   $('sum-targets').textContent = targets?.kcal ? `${whole(targets.kcal)} cal${profile?.rateLb ? `, ${profile.goalLb < profile.weightLb ? 'lose' : 'gain'} ${profile.rateLb} lb a week` : ''}` : 'Not set';
-  $('sum-days').textContent = targets?.shift ? `${targets.shift.days.map((i) => WEEKDAYS[i]).join(', ')}` : 'Off';
   $('sum-backup').textContent = !lock ? 'Off' : backed ? when(backed) : 'Not yet';
   $('sum-health').textContent = synced ? `Synced ${when(synced)}` : 'Not connected';
   $('sum-helper').textContent = url && code ? 'Set up' : 'Not set up';

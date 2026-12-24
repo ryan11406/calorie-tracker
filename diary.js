@@ -439,33 +439,11 @@ export function plan(profile) {
   };
 }
 
-// Eating more on some days of the week and less on the rest, for the same weekly total.
-// shift: { days: [0 for Sunday … 6], extra }. The extra shrinks if the other days would drop below the safe minimum.
-export function shiftFor(shift, kcal, floor, weekday) {
-  const count = shift?.days?.length || 0;
-  if (!count || count > 6 || !(shift.extra > 0)) return 0;
-  const extra = Math.min(shift.extra, (Math.max(0, kcal - floor) * (7 - count)) / count);
-  return Math.round(shift.days.includes(weekday) ? extra : (-extra * count) / (7 - count));
-}
 export const weekdayOf = (day) => new Date(`${day}T12:00:00Z`).getUTCDay();
-// Protein stays the same every day. Carbs and fat take the change.
-function withShift(targets, floor, weekday, base = targets.kcal) {
-  const by = shiftFor(targets.shift, base, floor, weekday);
-  if (!by) return targets;
-  const rest = targets.kcal - (targets.protein || 0) * 4;
-  const grow = rest > 0 ? Math.max(0, (rest + by) / rest) : 1;
-  return { ...targets, kcal: targets.kcal + by, ...Object.fromEntries(['carbs', 'fat'].filter((k) => targets[k] !== undefined).map((k) => [k, targets[k] * grow])) };
-}
-
 // The target for one day. Calories burned above baseline are added when that setting is on,
 // and the macros grow with them so their ratio stays the same.
-export function dayTargets(targets, profile, burn, day) {
-  if (!targets?.kcal) return targets;
-  const full = burnedTargets(targets, profile, burn);
-  return day && targets.shift ? withShift(full, calorieFloor(profile?.sex || 'male'), weekdayOf(day), targets.kcal) : full;
-}
-function burnedTargets(targets, profile, burn) {
-  if (!profile?.addBurned) return targets;
+export function dayTargets(targets, profile, burn) {
+  if (!targets?.kcal || !profile?.addBurned) return targets;
   const { above } = energy(profile, burn);
   const p = targets.auto ? plan(profile) : null;
   const kcal = Math.round(p && !p.error ? (p.change < 0 ? Math.max(p.floor, p.raw + above) : p.raw + above) : targets.kcal + above);

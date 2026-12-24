@@ -335,8 +335,6 @@ dialog .button.wide { margin-bottom:10px; background:var(--ink); color:var(--on)
 .group > summary::after { content:""; flex:none; width:8px; height:8px; margin:-3px 2px 0 4px; border:solid var(--soft); border-width:0 2px 2px 0; rotate:45deg; transition:rotate .15s; }
 .group[open] > summary::after { rotate:-135deg; margin-top:4px; }
 .group[open] { padding-bottom:14px; }
-.week { display:grid; grid-template-columns:repeat(7, 1fr); gap:5px; margin:4px 0 12px; }
-.week .chip { min-width:0; padding:7px 0; font-size:.85rem; }
 footer.small { padding:8px 4px; }
 
 /* ---- Photos */

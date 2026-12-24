@@ -74,19 +74,6 @@ test('the correction shows up in burn and in the plan, and survives a new weigh-
   assert.equal(to.profile.burnFix, 100);
 });
 
-test('higher days keep the weekly total and protein, and respect the minimum', () => {
-  const shift = { days: [5, 6], extra: 300 };
-  const week = d.dayList('2026-12-26', 7).map((day) => d.dayTargets({ kcal: 2100, protein: 140, carbs: 200, fat: 70, shift }, { ...profile, addBurned: false }, null, day));
-  assert.ok(Math.abs(week.reduce((t, x) => t + x.kcal, 0) - 14700) <= 5);
-  assert.deepEqual(week.map((x) => x.kcal), [1980, 1980, 1980, 1980, 1980, 2400, 2400]);
-  assert.ok(week.every((x) => x.protein === 140));
-  assert.equal(d.shiftFor({ days: [5, 6], extra: 500 }, 1540, 1500, 1), -40);
-  assert.equal(d.shiftFor({ days: [5, 6], extra: 500 }, 1540, 1500, 5), 100);
-  assert.equal(d.shiftFor({ days: [], extra: 500 }, 2000, 1500, 5), 0);
-  // No shift set: exactly what it was before.
-  assert.deepEqual(d.dayTargets(targets, profile, null, today), d.dayTargets(targets, profile, null));
-});
-
 test('goal date follows your real pace and stays quiet when there is none', () => {
   const g = i.goalDate(steady(2000, -1), today);
   assert.ok(Math.abs(g.perWeek + 1) < 0.1);
