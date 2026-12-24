@@ -5,6 +5,8 @@ import { shrink } from './scanner.js';
 import * as d from './diary.js';
 import { localDate } from './food.js';
 import * as metrics from './metrics.js';
+import * as insights from './insights.js';
+import { keyboardRoom, pullToClose, swipeDays, swipeRows } from './touch.js';
 import { makeKey, seal, unseal } from './backup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,17 +27,27 @@ const select = (options, value) => {
   return s;
 };
 const number = (value) => el('input', { type: 'text', inputMode: 'decimal', value: value ?? '' });
+// A few choices side by side. Reads and changes like a select: .value and .onchange.
+const seg = (options, value, label) => {
+  const box = el('div', { className: 'seg', role: 'group', ariaLabel: label });
+  const mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', String(b.dataset.value === String(box.value))); };
+  box.value = value;
+  box.append(...options.map(([v, t]) => { const b = button(t, () => { box.value = v; mark(); box.onchange?.(); }, ''); b.dataset.value = v; return b; }));
+  mark();
+  return box;
+};
+const quietly = (text) => el('span', { className: 'vh', textContent: text });
 const num = (input) => (input.value.trim() === '' ? undefined : Number(input.value.trim().replace(',', '.')));
 
 let api;
 let date = localDate();
-let state = { entries: [], foods: [], meals: [], burns: [], weights: [], plans: [], tray: [], lessons: [], gone: new Set(), targets: null, profile: null };
+let state = { entries: [], foods: [], meals: [], burns: [], weights: [], body: [], plans: [], tray: [], lessons: [], gone: new Set(), targets: null, profile: null, checkedIn: null };
 let generic = null;
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 && h >= 17 ? 'Dinner' : 'Snacks'; };
 let meal = mealNow();
 
 async function load() {
-  const [entries, foods, meals, burns, weights, targets, profile, plans] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile'), store.get('plans')]);
+  const [entries, foods, meals, burns, weights, body, targets, profile, plans, checkedIn] = await Promise.all([...store.DATA_STORES.map(store.all), store.get('targets'), store.get('profile'), store.get('plans'), store.get('checkinAt')]);
   const tray = (await store.get('tray')) || [];
   const lessons = (await store.get('lessons')) || [];
   // Foods you deleted. Adding one again, such as by its barcode, brings it back.
@@ -46,7 +58,7 @@ async function load() {
     entries: entries.map((e) => d.fillItem(e, details)), foods: foods.map((f) => d.fillFood(f, details)),
     meals: meals.map((m) => ({ ...m, items: m.items.map((i) => d.fillItem(i, details)) })),
     tray: tray.map((i) => d.fillItem(i, details)),
-    lessons, gone, burns, weights, plans: plans || [], targets, profile: profile?.goalLb ? profile : null,
+    lessons, gone, burns, weights, body, checkedIn: checkedIn || null, plans: plans || [], targets, profile: profile?.goalLb ? profile : null,
   };
 }
 
@@ -104,6 +116,7 @@ async function changed() {
   drawFinder();
   drawMetrics();
   drawTray();
+  drawStatus();
   if (news) toast(news);
   return news;
 }
@@ -138,15 +151,25 @@ export function updateReady() {
 let toastTimer;
 function toast(text, undo) {
   const t = $('toast');
-  t.replaceChildren(el('span', text), ...(undo ? [button('Undo', async () => { t.hidden = true; await undo(); })] : []));
+  t.replaceChildren(el('span', text), ...(undo ? [button('Undo', async () => { hide(); await undo(); }, 'plain')] : []));
+  const hide = () => { t.hidden = true; if (t.matches(':popover-open')) t.hidePopover(); };
+  hide();
   t.hidden = false;
+  // A popover sits above an open sheet, where a plain element would be covered.
+  t.showPopover?.();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+  toastTimer = setTimeout(hide, undo ? 6000 : 4000);
 }
 
+// title: words, or { title, note, side } for a line under it and a button beside Close.
+// Pulling down or tapping outside closes a sheet, unless keep is set because something typed would be lost.
 function sheet(title, ...content) {
   const box = $('sheet');
-  box.replaceChildren(el('h2', {}, title, button('Close', () => box.close())), ...content.flat(9).filter((x) => x != null));
+  const { title: name, note: under, side, keep = false } = typeof title === 'string' ? { title } : title;
+  box.dataset.keep = keep ? 'yes' : '';
+  box.setAttribute('aria-label', name);
+  box.replaceChildren(el('div', { className: 'sheet-top' }, el('i', { className: 'grab' }), el('h2', {}, el('span', name), under ? el('span', { className: 'small', textContent: under }) : null), side, button('×', () => box.close(), 'round quiet', 'Close')),
+    el('div', { className: 'sheet-body' }, ...content.flat(9).filter((x) => x != null)));
   if (!box.open) box.showModal();
   box.scrollTop = 0;
   return box;
@@ -154,9 +177,11 @@ function sheet(title, ...content) {
 // A sheet opened from another sheet has Back where Close would be, so nothing unfinished is lost.
 function subSheet(back, title, ...content) {
   const box = sheet(title, ...content);
-  box.querySelector('h2 button').replaceWith(button('Back', back));
+  box.querySelector('.sheet-top > button:last-child').replaceWith(button('Back', back, 'quiet slim'));
   return box;
 }
+// What the top button does, for a pull or a tap outside.
+const dismiss = () => { const box = $('sheet'); if (!box.dataset.keep) box.querySelector('.sheet-top > button:last-child')?.click(); };
 
 // ---- Today ----
 const dayEntries = (day = date) => state.entries.filter((e) => e.date === day).sort((a, b) => a.at - b.at);
@@ -195,7 +220,7 @@ function plate(sum, target) {
 const bar = (k, value, target) => el('progress', { className: k, max: target || 1, value: target ? Math.min(value || 0, target) : 0 });
 const whole = (n) => Math.round(n || 0).toLocaleString();
 
-// The summary has three pages you swipe between: energy, macros, nutrients.
+// The summary has two pages you swipe between: energy with macros, then other nutrients.
 let page = 0;
 const ring = (parts, full) => {
   let from = 0;
@@ -209,6 +234,24 @@ const ring = (parts, full) => {
 };
 const dial = (label, value, drawing, onclick) => el('button', { type: 'button', className: 'dial', onclick }, el('span', { className: 'plate' }, drawing, el('strong', value)), el('span', label));
 
+// When the day changes, the rings move from where they were, so you see what a food did.
+let shownArcs = { day: '', at: new Map() };
+function moveArcs(root) {
+  const at = new Map();
+  const before = shownArcs.day === date ? shownArcs.at : new Map();
+  [...root.querySelectorAll('.plate')].forEach((p, i) => p.querySelectorAll('.arc').forEach((arc) => {
+    const key = i + arc.getAttribute('class');
+    const now = ['stroke-dasharray', 'stroke-dashoffset'].map((k) => arc.getAttribute(k));
+    at.set(key, now);
+    const was = before.get(key);
+    if (!was || String(was) === String(now)) return;
+    const set = ([a, b]) => { arc.setAttribute('stroke-dasharray', a); arc.setAttribute('stroke-dashoffset', b); };
+    set(was);
+    requestAnimationFrame(() => requestAnimationFrame(() => set(now)));
+  }));
+  shownArcs = { day: date, at };
+}
+
 function energyPage(sum, partial, t) {
   const eaten = Math.round(sum.kcal || 0);
   const left = t.kcal ? Math.round(t.kcal) - eaten : null;
@@ -216,39 +259,44 @@ function energyPage(sum, partial, t) {
   const { profile } = planFor(date);
   const e = profile ? d.energy(profile, burn) : null;
   const burned = e ? e.total : burn?.active;
-  return el('div', { className: 'dials' },
+  $('mini-left').textContent = left === null ? '' : `${whole(Math.abs(left))} ${left < 0 ? 'over' : 'left'}`;
+  return el('div', {}, el('div', { className: 'dials' },
     dial('Eaten', `${partial.has('kcal') ? '≥' : ''}${whole(eaten)}`, plate(sum, t.kcal), () => sources('kcal', dayEntries())),
-    dial('Burned', burned == null ? '–' : whole(burned), ring(e ? [['rest', e.bmr], ['move', e.adjusted + e.tracker], ['work', e.exercise]] : [], e?.total || 1), burnSheet),
-    dial(left !== null && left < 0 ? 'Over' : 'Left', left === null ? '–' : whole(Math.abs(left)), ring(left === null ? [] : left < 0 ? [['over', 1]] : [['kcal', left]], left < 0 ? 1 : t.kcal || 1), () => (t.kcal ? burnSheet() : showTab('more'))));
+    dial('Burned', burned == null ? '–' : whole(burned), ring(e ? [['rest', e.bmr], ['move', e.adjusted + e.tracker], ['work', e.exercise]] : [], e ? e.bmr + e.adjusted + e.tracker + e.exercise : 1), burnSheet),
+    dial(left !== null && left < 0 ? 'Over' : 'Left', left === null ? '–' : whole(Math.abs(left)), ring(left === null ? [] : left < 0 ? [['over', 1]] : [['kcal', left]], left < 0 ? 1 : t.kcal || 1), () => (t.kcal ? burnSheet() : openSettings('targets')))),
+  el('div', { className: 'gauges three' }, MACROS.map(([k, label]) => el('button', { type: 'button', className: 'gauge', onclick: () => sources(k, dayEntries()) },
+    el('span', {}, el('b', label), el('span', {}, `${partial.has(k) ? '≥' : ''}${whole(sum[k])}`, el('small', t[k] ? `/${whole(t[k])}` : ' g'))), bar(k, sum[k], t[k])))));
 }
 
 const SHORT = { kcal: 'Calories', satfat: 'Sat fat' };
-function nutrientBar(k, sum, partial, goal, percent) {
+function nutrientBar(k, sum, partial, goal) {
   const [, label, unit] = d.NUTRIENTS.find(([key]) => key === k);
   const amount = `${partial.has(k) ? '≥' : ''}${whole(sum[k])}`;
   return el('button', { type: 'button', className: 'gauge', onclick: () => sources(k, dayEntries()) },
-    el('span', {}, el('b', SHORT[k] || label), el('span', percent ? `${amount}${goal ? ` / ${whole(goal)}` : ''}${unit ? ` ${unit}` : ''}` : `${amount} ${unit}`), percent && goal ? el('span', `${Math.round(((sum[k] || 0) / goal) * 100)}%`) : null),
+    el('span', {}, el('b', SHORT[k] || label), el('span', `${amount} ${unit}`)),
     bar(d.tone(k, sum[k], goal), sum[k], goal));
 }
 
 function drawSummary(sum, partial, t) {
   const pages = el('div', { id: 'pages' },
     energyPage(sum, partial, t),
-    el('div', { className: 'gauges' }, ['kcal', 'protein', 'carbs', 'fat'].map((k) => nutrientBar(k, sum, partial, t[k], true))),
     el('div', { className: 'gauges two' }, ['fiber', 'sugar', 'satfat', 'sodium', 'potassium', 'calcium', 'iron', 'vitaminD'].map((k) => nutrientBar(k, sum, partial, t[k] || d.DAILY_VALUES[k]))));
-  const dots = ['Energy', 'Macros', 'Nutrients'].map((name, i) => button('', () => { page = i; pages.scrollTo({ left: i * pages.clientWidth, behavior: 'smooth' }); }, 'pip', name));
+  const dots = ['Energy and macros', 'Other nutrients'].map((name, i) => button('', () => { page = i; pages.scrollTo({ left: i * pages.clientWidth, behavior: 'smooth' }); }, 'pip', name));
   const mark = () => dots.forEach((x, i) => x.setAttribute('aria-current', String(i === page)));
-  pages.onscroll = () => { if (pages.clientWidth) { page = Math.max(0, Math.min(2, Math.round(pages.scrollLeft / pages.clientWidth))); mark(); } };
+  pages.onscroll = () => { if (pages.clientWidth) { page = Math.max(0, Math.min(1, Math.round(pages.scrollLeft / pages.clientWidth))); mark(); } };
   mark();
-  $('summary').replaceChildren(pages, el('div', { className: 'pips' }, dots), ...(t.kcal ? [] : [button('Set your targets', () => showTab('more'), 'wide')]));
+  $('summary').replaceChildren(pages, el('div', { className: 'pips' }, dots), ...(t.kcal ? [] : [button('Set your targets', () => openSettings('targets'), 'wide')]));
   keepPage();
+  moveArcs(pages);
 }
 // Redrawing or leaving the tab resets the scroll, so put the page back.
 function keepPage() { const pages = $('pages'); if (pages?.clientWidth) pages.scrollLeft = page * pages.clientWidth; }
 
 const burnFor = (day) => state.burns.find((b) => b.id === day);
 const planFor = (day) => d.planOn(state, day);
-const targetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day)); };
+const targetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day), day); };
+// The same without the change for a higher or lower day of the week.
+const flatTargetsFor = (day) => { const p = planFor(day); return d.dayTargets(p.targets, p.profile, burnFor(day)); };
 const row = (label, value, note) => el('div', { className: 'line' }, el('span', {}, label, note ? el('span', { className: 'small', textContent: note }) : null), el('span', value));
 
 const workoutName = (w) => w.name.replace(/_/g, ' ').replace(/^([A-Z ]+)$/, (x) => x[0] + x.slice(1).toLowerCase());
@@ -259,7 +307,7 @@ function drawBurn() {
   if (!workouts.length) return;
   const { profile: p, targets } = planFor(date);
   const { above } = p ? d.energy(p, burnFor(date)) : { above: 0 };
-  const raised = targets?.kcal && p?.addBurned ? targetsFor(date).kcal - (targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : targets.kcal) : 0;
+  const raised = targets?.kcal && p?.addBurned ? flatTargetsFor(date).kcal - (targets.auto && !d.plan(p).error ? d.plan(p).targets.kcal : targets.kcal) : 0;
   const note = !targets?.kcal ? 'Set your targets to have these raise your goal' : !p?.addBurned ? 'Not added to your goal. You can turn that on in Settings.' : raised >= 1 ? `Goal raised by ${whole(raised)} cal` : above > 0 ? 'Your goal stays at the safe minimum' : 'Goal not raised yet: activity is still within your baseline';
   $('burn').replaceChildren(el('div', { className: 'pair' }, el('h2', {}, 'Workouts', el('span', { className: 'small', textContent: note })), button('Details', burnSheet, 'quiet')),
     ...workouts.map((w) => row(workoutName(w), w.kcal ? `${whole(w.kcal)} cal` : 'No calories recorded', `${w.minutes} min`)));
@@ -272,21 +320,23 @@ function burnSheet() {
   const refresh = button('Sync now', async () => { await sync(true); if ($('sheet').open) burnSheet(); }, 'quiet');
   if (!p) {
     sheet('Burned', el('p', burn?.active == null ? 'Add your weight and goal in Settings to see your total burn.' : `${whole(burn.active)} active calories. Add your weight and goal in Settings to see your total burn.`), el('p', { className: 'small', textContent: synced }),
-      el('div', { className: 'row' }, button('Set up', () => { $('sheet').close(); showTab('more'); }, ''), refresh));
+      el('div', { className: 'row' }, button('Set up', () => { $('sheet').close(); openSettings('targets'); }, ''), refresh));
     return;
   }
   const e = d.energy(p, burn);
   const plan = d.plan(p);
   const t = targetsFor(date);
+  const flat = flatTargetsFor(date);
   const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
-  const base = targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : targets ? [row('Your own target', whole(targets.kcal))] : [];
-  const floorNote = targets?.auto && plan.change < 0 && t.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
+  const base = targets?.auto && !plan.error ? [row('Maintenance', whole(plan.maintain), p.burnFix ? 'resting + baseline, corrected' : 'resting + baseline'), row(plan.change < 0 ? 'Deficit' : 'Surplus', signed(plan.change), `${d.round(Math.abs(plan.change) / 50) / 10} lb a week`)] : targets ? [row('Your own target', whole(targets.kcal))] : [];
+  const floorNote = targets?.auto && plan.change < 0 && flat.kcal === plan.floor ? row('Raised to the safe minimum', whole(plan.floor)) : null;
   sheet(`Burned ${whole(e.total)} cal`, el('p', { className: 'small', textContent: synced }), el('div', { className: 'keyed' },
     el('i', { className: 'rest' }), row('Resting (BMR)', whole(e.bmr)),
     el('i', { className: 'move' }), row('Baseline activity left', whole(e.adjusted), `${whole(e.baseline)} at the start of the day`),
     el('i', { className: 'move' }), row('Activity from Google Health', whole(e.tracker), 'outside workouts'),
-    el('i', { className: 'work' }), row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${workoutName(w)}, ${w.minutes} min`).join(' · '))),
-    targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, row('Target for this day', whole(t.kcal))) : null,
+    el('i', { className: 'work' }), row('Workouts', whole(e.exercise), (burn?.workouts || []).map((w) => `${workoutName(w)}, ${w.minutes} min`).join(' · ')),
+    e.fix ? [el('i', { className: 'other' }), row('Correction from your weigh-ins', signed(e.fix), 'set at a weekly check-in')] : null),
+    targets ? el('div', { className: 'sum' }, ...base, p.addBurned ? row('Burned above baseline', signed(e.above)) : null, floorNote, t.kcal !== flat.kcal ? row(t.kcal > flat.kcal ? 'Higher day' : 'Lower day', signed(t.kcal - flat.kcal), 'same total over the week') : null, row('Target for this day', whole(t.kcal))) : null,
     el('div', { className: 'row' }, refresh));
 }
 
@@ -311,6 +361,15 @@ async function fetchWeights(today) {
   return got.at(-1);
 }
 
+// Sleep and resting heart rate, a month at a time.
+async function fetchBody(from, to) {
+  for (let day = from; day <= to; day = shift(day, 30)) {
+    const count = Math.min(30, Math.round((Date.parse(to) - Date.parse(day)) / 86400000) + 1);
+    const { days = [] } = await api(`/body?from=${day}&days=${count}`);
+    if (days.length) await store.put('body', ...days.map(({ date: id, sleep, resting }) => ({ id, sleep, resting })));
+  }
+}
+
 let syncing = false;
 export async function sync(asked) {
   if (syncing || (!asked && Date.now() - ((await store.get('syncAt')) || 0) < 600000)) return;
@@ -330,6 +389,13 @@ export async function sync(asked) {
       const newest = await fetchWeights(today);
       scale = newest ? `Latest weight: ${newest.lb} lb on ${new Date(`${newest.date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}.` : 'No weigh-ins in Google Health in the last 90 days.';
     } catch (e) { scale = `Weight didn’t sync. ${e.message}`; }
+    // Sleep is a bonus: without it, everything else still counts as synced.
+    try {
+      const since = await store.get('bodyFrom');
+      const first = shift(today, -29);
+      await fetchBody(since && back > first ? back : first, today);
+      if (!since) await store.set('bodyFrom', first);
+    } catch (e) { scale += ` Sleep didn’t sync. ${e.message}`; }
     const at = Date.now();
     await store.set('syncAt', at);
     const news = await changed();
@@ -347,10 +413,24 @@ function sources(key, entries, when = 'this day') {
   const [, label, unit] = d.NUTRIENTS.find(([k]) => k === key);
   const { rows, total, unlisted } = d.contributors(entries, key);
   const of = unit ? ` ${unit}` : '';
+  const more = el('div');
   sheet(label, el('p', { className: 'small', textContent: rows.length ? `${whole(total)}${of} ${when}, by food` : entries.length ? `None recorded ${when}.` : 'Nothing logged yet.' }),
     ...rows.slice(0, 25).map((r) => el('div', { className: 'source' }, row(r.name, `${whole(r.amount)}${of}`, `${Math.round((r.amount / total) * 100)}%${r.times > 1 ? ` · ${r.times} times` : ''}`), el('progress', { className: 'other', max: rows[0].amount, value: r.amount }))),
     unlisted.length ? el('p', { className: 'small', textContent: `Not listed for: ${unlisted.slice(0, 8).join(', ')}${unlisted.length > 8 ? ` and ${unlisted.length - 8} more` : ''}. The real total may be higher.` }) : null,
-    when === 'this day' && d.DAILY_VALUES[key] && !targetsFor(date)?.[key] ? el('p', { className: 'small', textContent: `The bar fills at ${whole(d.DAILY_VALUES[key])}${of}, the FDA Daily Value.` }) : null);
+    when === 'this day' && d.DAILY_VALUES[key] && !targetsFor(date)?.[key] ? el('p', { className: 'small', textContent: `The bar fills at ${whole(d.DAILY_VALUES[key])}${of}, the FDA Daily Value.` }) : null, more);
+  if (when === 'this day' && date === localDate()) fillGap(key, total, more).catch(() => {});
+}
+// Foods that would add the most of a nutrient you're short on, and still fit today.
+async function fillGap(key, total, box) {
+  const goal = targetsFor(date)?.[key] || d.DAILY_VALUES[key];
+  const left = leftNow()?.kcal;
+  if (!goal || !left || !insights.FILLABLE.includes(key)) return;
+  const list = await genericFoods();
+  const simple = insights.RICH_FOODS.map(([name, count]) => [list.find((f) => f.name === name), count]).filter(([f]) => f);
+  const [, label, unit] = d.NUTRIENTS.find(([k]) => k === key);
+  const picks = insights.richIn(key, { entries: offered(), foods: state.foods, simple, gap: goal - total, left, meal, today: localDate() });
+  if (!picks.length || !box.isConnected) return;
+  box.replaceChildren(el('h3', `To get more ${label.toLowerCase()}`), ...picks.map(({ item, amount, kcal }) => foodRow(item.food, `${d.amountText(item)}, adds ${amount < 10 ? d.round(amount) : whole(amount)} ${unit}`, () => trayAdd(toItem(item.food, item.unit, item.qty, { serving: item.serving })), kcal)));
 }
 
 function drawDay() {
@@ -364,20 +444,90 @@ function drawDay() {
   drawBurn();
   $('credit').replaceChildren(...(list.some((e) => d.isRemote(e.food)) ? [credit()] : []));
   quietFill();
-  $('water').textContent = `${Math.round(sum.water || 0)}${t.water ? ` of ${Math.round(t.water)}` : ''} fl oz\nCaffeine ${partial.has('caffeine') && sum.caffeine ? '≥' : ''}${whole(sum.caffeine)} mg`;
+  const ounces = Math.round(sum.water || 0);
+  $('water').textContent = `${ounces}${t.water ? ` of ${Math.round(t.water)}` : ''} fl oz${sum.caffeine ? `\n${partial.has('caffeine') ? '≥' : ''}${whole(sum.caffeine)} mg caffeine` : ''}`;
+  $('water-undo').hidden = !list.some((e) => e.meal === 'Water');
+  $('water-bar').replaceChildren(...(t.water ? [bar('burned', sum.water, t.water)] : []));
+  drawNotice(today);
 
-  $('meals').replaceChildren(...d.MEALS.map((name) => {
+  // The meal you're about to log comes first. Once it has a food in it, it goes back to its place.
+  const next = nextMeal(list, today);
+  const first = list.some((e) => e.meal !== 'Water') ? next?.name : null;
+  $('meals').replaceChildren(...[...d.MEALS].sort((a, b) => (b === first) - (a === first)).map((name) => {
     const items = list.filter((e) => e.meal === name);
     const total = d.totals(items);
+    const facts = items.length ? `${total.partial.has('kcal') ? '≥' : ''}${whole(total.sum.kcal)} cal${total.sum.protein === undefined ? '' : `, ${total.partial.has('protein') ? '≥' : ''}${whole(total.sum.protein)} g protein`}` : name === next?.name && next.kcal ? `about ${whole(next.kcal)} cal to spend` : '';
     return el('section', { className: 'meal' },
-      el('div', { className: 'pair' },
-        el('h2', {}, name, el('span', { className: 'small', textContent: items.length ? `${total.partial.has('kcal') ? 'at least ' : ''}${whole(total.sum.kcal)} cal${total.sum.protein === undefined ? '' : ` · ${total.partial.has('protein') ? '≥' : ''}${whole(total.sum.protein)} g protein`}` : 'Nothing yet' })),
-        button('⋯', () => mealMenu(name, items), 'round quiet', `More for ${name}`),
-        button('+', () => { meal = name; showTab('add'); }, 'round', `Add to ${name}`)),
-      items.map((e) => el('button', { type: 'button', className: `item${e.photo ? ' pictured' : ''}`, onclick: () => editEntry(e) },
-        e.photo ? thumbOf(e.photo) : null, el('span', {}, e.food.name, el('span', { className: 'small', textContent: `${d.amountText(e)} · ${e.estimate ? (e.estimate === 'said' ? 'described · ' : 'photo estimate · ') : ''}${e.food.source}` })),
-        el('span', kcalText(d.entryNutrients(e))))));
+      el('div', { className: 'pair meal-top' },
+        el('button', { type: 'button', className: 'meal-name', ariaLabel: `${name}. ${facts || 'Nothing yet'}. Options`, onclick: () => mealMenu(name, items) }, el('strong', name), el('span', { className: 'small', textContent: facts }), el('i', { className: 'dots', ariaHidden: 'true' })),
+        button('+', () => { meal = name; showTab('add'); }, 'round quiet add', `Add to ${name}`)),
+      items.map(diaryRow), name === next?.name ? quickLog(name) : null);
   }));
+}
+
+const SOURCE = { 'USDA FoodData Central': 'USDA' };
+const sourceName = (food) => SOURCE[food.source] || food.source;
+// One logged food. Swiping it left deletes it; tapping opens it, where Delete is a button too.
+const diaryRow = (e) => { const box = el('div', { className: 'swipe' }, el('button', { type: 'button', className: `item${e.photo ? ' pictured' : ''}`, onclick: () => editEntry(e) },
+  e.photo ? thumbOf(e.photo) : null, el('span', {}, el('span', { className: 'name', textContent: e.food.name }), el('span', { className: 'small', textContent: [d.amountText(e), e.estimate ? (e.estimate === 'said' ? 'described' : 'photo estimate') : '', sourceName(e.food)].filter(Boolean).join(' · ') })),
+  el('span', {}, e.food.waiting || d.entryNutrients(e).kcal === undefined ? '?' : whole(d.entryNutrients(e).kcal), quietly(' calories')))); box.dataset.id = e.id; return box; };
+async function deleteEntry(e) {
+  await store.remove('entries', e.id);
+  await changed();
+  toast(`Deleted ${e.food.name}.`, async () => { await put('entries', e); await changed(); });
+}
+
+// The next main meal with nothing in it, and what the plan leaves for it.
+const MEAL_ENDS = { Breakfast: 11, Lunch: 15, Dinner: 24 };
+function nextMeal(list, today) {
+  if (date !== today) return null;
+  const hour = new Date().getHours();
+  const name = Object.keys(MEAL_ENDS).find((m) => hour < MEAL_ENDS[m] && !list.some((e) => e.meal === m));
+  if (!name) return null;
+  const targets = targetsFor(date);
+  const aim = targets?.kcal ? Math.round(d.mealAim(targets, list, name, hour).aim.kcal / 10) * 10 : 0;
+  return { name, kcal: aim >= 100 ? aim : 0 };
+}
+// One tap logs what you usually have at this meal, or all of yesterday's.
+function quickLog(name) {
+  const past = offered().filter((e) => e.meal === name && e.date < date);
+  const before = dayEntries(shift(date, -1)).filter((e) => e.meal === name && !state.gone.has(e.food.id));
+  const chip = (label, kcal, items) => el('button', { type: 'button', className: 'quick', ariaLabel: `Log ${label}, ${kcal} calories`, onclick: () => logAll(d.copyEntries(items, date, name), `Added ${items.length > 1 ? `${items.length} foods` : items[0].food.name} to ${name}.`) }, el('span', label), el('b', kcal));
+  const sum = (items) => { const t = itemKcal(items); return `${t.partial.has('kcal') ? '≥' : ''}${whole(t.sum.kcal)}`; };
+  const chips = [...(before.length > 1 ? [chip(`Yesterday’s ${name.toLowerCase()}`, sum(before), before)] : []), ...d.usual(past, name, date, 4).map((e) => chip(e.food.name, sum([e]), [e]))];
+  return chips.length ? el('div', { className: 'quicks' }, chips) : null;
+}
+
+// Once a week, when your weigh-ins and food disagree with the estimate enough to matter.
+function drawNotice(today) {
+  const got = date === today && insights.checkInDue(state.checkedIn, today) && state.weights.length ? insights.checkIn(state, today) : null;
+  $('notice').replaceChildren(...(got?.change ? [el('button', { type: 'button', className: 'checkin brief', onclick: () => sheet('Weekly check-in', checkInCard(got, today)) },
+    el('span', {}, el('b', 'Weekly check-in'), el('span', { className: 'small', textContent: `You seem to burn ${got.gap > 0 ? 'more' : 'less'} than estimated` })), el('span', { className: 'review' }, 'Review'))] : []));
+}
+const tens = (n) => whole(Math.round(n / 10) * 10);
+function checkInCard(got, today, later = true) {
+  const { change } = got;
+  const close = () => { if ($('sheet').open) $('sheet').close(); };
+  return el('section', { className: 'checkin' }, later ? null : el('h2', 'Weekly check-in'),
+    el('p', `Your weigh-ins and food point to about ${tens(got.kcal)} calories burned a day, ${tens(Math.abs(got.gap))} ${got.gap > 0 ? 'more' : 'less'} than the estimate.`),
+    el('p', { className: 'swap' }, el('span', whole(state.targets.kcal)), el('i', { ariaHidden: 'true' }, '→'), quietly(' to '), el('strong', whole(change.targets.kcal)), el('span', 'cal a day')),
+    el('p', { className: 'small', textContent: [`From ${got.logged} logged days and ${got.weighIns} weigh-ins, give or take ${tens(got.margin)} calories.`, change.more ? 'This moves partway, and next week continues from there.' : '', got.floored ? 'Held at the safe minimum.' : ''].filter(Boolean).join(' ') }),
+    el('div', { className: 'row' }, button(`Use ${whole(change.targets.kcal)}`, async () => {
+      close();
+      const { profile, targets, plans, checkedIn } = state;
+      await savePlan(change.profile, change.targets);
+      await store.set('checkinAt', today);
+      await changed();
+      await drawProfile();
+      toast(`Your target is now ${whole(change.targets.kcal)} cal.`, async () => {
+        await store.set('profile', profile);
+        await store.set('targets', targets);
+        await store.set('plans', plans);
+        await store.set('checkinAt', checkedIn);
+        await changed();
+        await drawProfile();
+      });
+    }, ''), later ? button('Not this week', async () => { close(); await store.set('checkinAt', today); await changed(); }) : null));
 }
 
 // ---- Photos of what you logged: kept on this phone only, one per plate ----
@@ -468,7 +618,18 @@ async function drawPhotoCount() {
 }
 
 function mealMenu(name, items) {
-  sheet(name, el('div', { className: 'stack' }, button('Copy from another day', () => copyFrom(name)), items.length ? button('Save as a meal', () => saveMeal(items)) : null));
+  const { sum, partial } = d.totals(items);
+  const today = localDate();
+  sheet(name, items.length ? el('div', { className: 'preview' }, el('strong', `${partial.has('kcal') ? '≥' : ''}${whole(sum.kcal)} cal`),
+    el('div', { className: 'macros' }, MACROS.map(([k, label]) => el('div', { className: k }, el('span', label), el('strong', `${partial.has(k) ? '≥' : ''}${whole(sum[k])} g`))))) : null,
+  el('div', { className: 'stack' }, items.length && date !== today ? button('Log this meal today', async () => { $('sheet').close(); await logAll(d.copyEntries(items.filter((e) => !state.gone.has(e.food.id)), today, name), `Added ${name.toLowerCase()} to today.`); }, '') : null,
+    button('Copy from another day', () => copyFrom(name)), items.length ? button('Save as a meal', () => saveMeal(items)) : null,
+    items.length ? button('Move to another meal', () => sheet(`Move ${name.toLowerCase()}`, el('div', { className: 'stack' }, d.MEALS.filter((m) => m !== name).map((m) => button(m, async () => {
+      $('sheet').close();
+      await put('entries', ...items.map((e) => ({ ...e, meal: m })));
+      await changed();
+      toast(`Moved to ${m}.`, async () => { await put('entries', ...items); await changed(); });
+    }))))) : null));
 }
 
 function copyFrom(name) {
@@ -539,6 +700,7 @@ function trayAddFood(food) {
 function drawTray() {
   const show = state.tray.length > 0 && (!$('view-add').hidden || !$('view-today').hidden);
   $('tray').hidden = !show;
+  for (const b of document.querySelectorAll('[data-plate]')) markPlated(b);
   document.body.classList.toggle('has-tray', show);
   if (!show) return;
   const { sum, partial } = itemKcal(state.tray);
@@ -559,6 +721,7 @@ async function logTray(inMeal = meal) {
   photoAsk = trayNote = '';
   await put('entries', ...entries);
   await changed();
+  if (!$('view-add').hidden) showTab('today');
   toast(`Logged ${entries.length} to ${inMeal}.`, async () => {
     for (const e of entries) await store.remove('entries', e.id);
     await store.set('tray', items.map((i) => d.stripItem(i)));
@@ -574,9 +737,9 @@ let trayNote = '';
 function openTray() {
   const { tray } = state;
   if (!tray.length && !missing.length) { $('sheet').close(); return; }
-  const mealBox = select(d.MEALS.map((m) => [m, m]), meal);
+  const mealBox = seg(d.MEALS.map((m) => [m, m]), meal, 'Meal');
   mealBox.onchange = () => { meal = mealBox.value; drawTray(); drawFinder(); send.textContent = `Log to ${meal}`; };
-  const send = button(`Log to ${meal}`, async () => { $('sheet').close(); await logTray(mealBox.value); }, '');
+  const send = button(`Log to ${meal}`, async () => { $('sheet').close(); await logTray(mealBox.value); }, 'go');
   const totals = el('div', { className: 'preview' });
   const low = el('p', { className: 'small' });
   const draw = () => {
@@ -596,8 +759,9 @@ function openTray() {
       button('×', () => { missing = missing.filter((x) => x !== m); openTray(); }, 'round quiet', `Skip ${m.name}`))),
     totals, low,
     photoAsk && tray.some((i) => i.estimate) ? el('p', { className: 'small', textContent: `Worth checking: ${photoAsk}` }) : null,
-    field('Meal', mealBox),
-    el('div', { className: 'row' }, tray.length ? send : null, tray.length ? button('Save as a meal', () => saveMeal(tray)) : null, button('Clear', async () => { missing = []; photoAsk = trayNote = ''; await saveTray([]); $('sheet').close(); }, 'danger')));
+    mealBox,
+    el('div', { className: 'row' }, tray.length ? button('Save as a meal', () => saveMeal(tray), 'quiet slim') : null, button('Clear plate', async () => { missing = []; photoAsk = trayNote = ''; await saveTray([]); $('sheet').close(); }, 'danger slim')),
+    tray.length ? el('div', { className: 'actions' }, send) : null);
   draw();
 }
 // Whether you've moved a guess off the amount it started at.
@@ -647,7 +811,7 @@ async function editTrayItem(i) {
   if (!food) return;
   const now = state.tray.find((x) => x.key === i.key) || i;
   amountSheet(now.food, {
-    unit: now.unit, qty: now.qty, title: 'Change amount', label: 'Done', hideMeal: true,
+    unit: now.unit, qty: now.qty, label: 'Done', hideMeal: true,
     save: async (unit, qty, m, weighed) => { await saveTray(state.tray.map((x) => (x.key === i.key ? { ...x, food: weighed, unit, qty } : x))); openTray(); },
   });
 }
@@ -810,7 +974,7 @@ function servingGrams(food, count = 1) {
   return grams < 100 ? Math.round(grams * 10) / 10 : Math.round(grams);
 }
 
-function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', label = 'Log', hideMeal, replacing, save, also, star, top, onDay = date, extra = [] }) {
+function amountSheet(food, { unit = 0, qty, inMeal = meal, label = 'Log', hideMeal, replacing, save, also, star, top, onDay = date, extra = [] }) {
   // Grams are always offered. If the weight isn't known yet, picking grams asks for it once.
   const base = food;
   const needsWeight = food.id !== 'water' && d.gramUnit(food) < 0;
@@ -823,7 +987,7 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', l
   const weigh = field(`How many grams is ${/^\d/.test(food.servings[0].label) ? '' : '1 '}${food.servings[0].label}?`, weighBox);
   weigh.hidden = true;
   let lastUnit = unit;
-  const mealBox = select(d.MEALS.map((m) => [m, m]), d.MEALS.includes(inMeal) ? inMeal : mealNow());
+  const mealBox = seg(d.MEALS.map((m) => [m, m]), d.MEALS.includes(inMeal) ? inMeal : mealNow(), 'Meal');
   const preview = el('div', { className: 'preview' });
   const share = el('div', { className: 'gauges two' });
   const grams = (v) => (v < 10 ? d.round(v) : Math.round(v)).toLocaleString();
@@ -864,21 +1028,36 @@ function amountSheet(food, { unit = 0, qty, inMeal = meal, title = 'Add food', l
     draw();
   };
   qtyBox.oninput = draw;
+  // Typing replaces the amount, so there's nothing to clear first.
+  qtyBox.onfocus = () => setTimeout(() => qtyBox.select(), 0);
+  // Sizes this food comes in, then half and double of whatever is in the box.
+  const set = (to, amount) => { unitBox.value = to; pick(); qtyBox.value = amount; draw(); };
+  const tidy = (v) => Math.round(v * 100) / 100;
+  const sizes = base.servings.map((s, i) => [s, i]).filter(([s]) => !/^(g|oz)$/.test(s.label)).slice(0, 3);
+  const quick = food.id === 'water' ? [8, 12, 16, 24].map((n) => button(`${n} oz`, () => { qtyBox.value = n; draw(); }, 'chip'))
+    : [...(sizes.length ? sizes.map(([s, i]) => button(/^\d/.test(s.label) ? s.label : `1 ${s.label}`, () => { const g = d.gramUnit(food); if (g >= 0) set(g, tidy(Math.round(d.itemGrams({ food, unit: i, qty: 1 }) * 10) / 10)); else set(i, 1); }, 'chip')) : [50, 100, 200].map((n) => button(`${n} g`, () => set(d.gramUnit(food), n), 'chip'))),
+      button('½', () => { qtyBox.value = tidy((num(qtyBox) || 0) / 2); draw(); }, 'chip', 'Half this amount'), button('2×', () => { qtyBox.value = tidy((num(qtyBox) || 0) * 2); draw(); }, 'chip', 'Double this amount')];
   draw();
-  sheet(title, top, el('div', { className: 'pair named' }, el('p', {}, el('strong', food.name), el('span', { className: 'small', textContent: food.source })), star),
+  const act = (run) => async () => {
+    const q = num(qtyBox);
+    if (!food.servings[unitBox.value]) { weighBox.focus(); return; }
+    if (!(q > 0 && q < 100000)) { qtyBox.focus(); return; }
+    $('sheet').close();
+    // Remember a newly entered weight for next time.
+    const saved = food !== base && state.foods.find((f) => f.id === food.id);
+    if (saved) await put('foods', { ...saved, servings: food.servings, weight: food.weight });
+    await run(Number(unitBox.value), q, mealBox.value, food);
+  };
+  const go = button('', act(save), 'go');
+  const name = () => { go.textContent = label === 'Log' && food.id !== 'water' ? `Log to ${mealBox.value}` : label; };
+  mealBox.onchange = name;
+  name();
+  sheet({ title: food.name, note: food.source, side: star }, top,
     food.brief ? el('p', { className: 'small', textContent: `Calories and macros only.${food.why ? ` ${food.why}` : ''}` }) : null,
-    preview, el('div', { className: 'pair' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, hideMeal ? null : field('Meal', mealBox),
-    el('div', { className: 'row' }, ...[[label, save, ''], ...(also ? [[also.label, also.save, 'quiet']] : [])].map(([text, run, look]) => button(text, async () => {
-      const q = num(qtyBox);
-      if (!food.servings[unitBox.value]) { weighBox.focus(); return; }
-      if (!(q > 0 && q < 100000)) { qtyBox.focus(); return; }
-      $('sheet').close();
-      // Remember a newly entered weight for next time.
-      const saved = food !== base && state.foods.find((f) => f.id === food.id);
-      if (saved) await put('foods', { ...saved, servings: food.servings, weight: food.weight });
-      await run(Number(unitBox.value), q, mealBox.value, food);
-    }, look)), extra),
-    food.id === 'water' ? null : el('h3', targetsFor(onDay)?.kcal ? 'Share of your day' : 'Nutrients'), food.id === 'water' ? null : share);
+    preview, el('div', { className: 'pair amount' }, field('Amount', qtyBox), field('Unit', unitBox)), weigh, el('div', { className: 'chips quickly' }, quick), hideMeal || food.id === 'water' ? null : mealBox,
+    extra.some(Boolean) ? el('div', { className: 'row extras' }, extra) : null,
+    food.id === 'water' ? null : [el('h3', targetsFor(onDay)?.kcal ? 'Share of your day' : 'Nutrients'), share],
+    el('div', { className: 'actions' }, also ? button(also.label, act(also.save)) : null, go));
 }
 
 // Opens the sheet straight away, so a tap always shows something, even with the keyboard up.
@@ -924,8 +1103,8 @@ export async function addFood(asked, onDone) {
     save: async (unit, qty, m, weighed) => { meal = m; await log(weighed, unit, qty, m); onDone?.(); },
     also: { label: 'Add to plate', save: async (unit, qty, m, weighed) => { meal = m; await trayAdd(toItem(weighed, unit, qty)); drawFinder(); onDone?.(); } },
     star: starButton(food, fav),
-    extra: [food.recipe ? button('Edit recipe', () => recipeSheet(structuredClone(food.recipe))) : null,
-      isMine(food) && state.foods.some((f) => f.id === food.id) ? button('Delete', () => deleteFood(food), 'danger', `Delete ${food.name}`) : null],
+    extra: [food.recipe ? button('Edit recipe', () => recipeSheet(structuredClone(food.recipe)), 'quiet slim') : null,
+      isMine(food) && state.foods.some((f) => f.id === food.id) ? button('Delete', () => deleteFood(food), 'danger slim', `Delete ${food.name}`) : null],
   });
 }
 
@@ -962,15 +1141,10 @@ async function editEntry(asked) {
   const src = e.photo ? await pictureOf(e.photo) : null;
   amountSheet(e.food, {
     top: src ? el('button', { type: 'button', className: 'shot-button', ariaLabel: 'See the whole photo and everything in it', onclick: () => photoSheet(e.photo, () => editEntry(e)) }, el('img', { className: 'shot low', src, alt: 'Your photo of this meal' })) : null,
-    unit: e.unit, qty: e.qty, inMeal: e.meal, title: 'Edit', label: 'Save', replacing: e.id, onDay: e.date,
+    unit: e.unit, qty: e.qty, inMeal: e.meal, label: 'Save', replacing: e.id, onDay: e.date,
     save: async (unit, qty, m, food) => { await put('entries', { ...e, food, unit, qty, meal: isWater ? 'Water' : m }); await changed(); },
     also: isWater ? null : { label: 'Swap food', save: (unit, qty, m, food) => swapEntry({ ...e, food, unit, qty, meal: m }, e) },
-    extra: [isWater ? null : button(e.date === localDate() ? 'Log again' : 'Log today', async () => { $('sheet').close(); await logAll(d.copyEntries([e], localDate()), `Added ${e.food.name} to today’s ${e.meal}.`); }), button('Delete', async () => {
-      await store.remove('entries', e.id);
-      $('sheet').close();
-      await changed();
-      toast('Deleted.', async () => { await put('entries', e); await changed(); });
-    }, 'danger')],
+    extra: [isWater ? null : button(e.date === localDate() ? 'Log again' : 'Log today', async () => { $('sheet').close(); await logAll(d.copyEntries([e], localDate()), `Added ${e.food.name} to today’s ${e.meal}.`); }, 'quiet slim'), button('Delete', async () => { $('sheet').close(); await deleteEntry(e); }, 'danger slim')],
   });
 }
 
@@ -984,7 +1158,7 @@ function swapEntry(e, original) {
     // The weight carries over when both foods have one. Otherwise start at one serving.
     const amount = g >= 0 && weight > 0 ? { unit: g, qty: Math.round(weight * 10) / 10 } : { unit: 0, qty: food.servings[0].label === 'g' ? 100 : 1 };
     amountSheet(food, {
-      ...amount, inMeal: e.meal, title: 'Check the amount', label: 'Swap', replacing: e.id, onDay: e.date,
+      ...amount, inMeal: e.meal, label: 'Swap', replacing: e.id, onDay: e.date,
       save: async (unit, qty, m, full) => {
         const before = state.lessons;
         const lessons = d.learnSwap(before, original, full);
@@ -1035,11 +1209,26 @@ async function genericFoods() {
   return generic;
 }
 
-const perServing = (food) => (food.nutrients.kcal === undefined || food.waiting ? '' : `${whole(food.nutrients.kcal * food.servings[0].factor * (food.servings[0].label === 'g' ? 100 : 1))} cal, ${food.servings[0].label === 'g' ? '100 g' : food.servings[0].label}`);
-function foodRow(food, detail, quick) {
+const servingFacts = (food) => { const s = food.servings?.[0]; return !s || food.nutrients?.kcal === undefined || food.waiting ? null : { kcal: food.nutrients.kcal * s.factor * (s.label === 'g' ? 100 : 1), per: s.label === 'g' ? '100 g' : s.label }; };
+const perServing = (food) => { const f = servingFacts(food); return f ? `${whole(f.kcal)} cal, ${f.per}` : ''; };
+// + puts a food on your plate and turns into a check; tapping the check takes it off again.
+function markPlated(b) {
+  const on = state.tray.some((i) => i.food.id === b.dataset.plate);
+  b.classList.toggle('on', on);
+  b.textContent = on ? '✓' : '+';
+  b.setAttribute('aria-label', on ? `Take ${b.dataset.name} off your plate` : `Put ${b.dataset.name} on your plate`);
+}
+function foodRow(food, detail, quick, kcal = servingFacts(food)?.kcal) {
+  const plus = button('+', async () => {
+    plus.disabled = true;
+    if (state.tray.some((i) => i.food.id === food.id)) { await trayWrite; await saveTray(state.tray.filter((i) => i.food.id !== food.id)); } else await (quick ? quick() : trayAddFood(food));
+    plus.disabled = false;
+  }, 'round quiet plus');
+  plus.dataset.plate = food.id;
+  plus.dataset.name = food.name;
+  markPlated(plus);
   return el('div', { className: 'pair' },
-    el('button', { type: 'button', className: 'item', onclick: () => addFood(food) }, el('span', {}, food.name, el('span', { className: 'small', textContent: detail || [perServing(food), food.source === 'USDA FoodData Central' ? 'USDA' : food.source].filter(Boolean).join(' · ') }))),
-    button('+', async (e) => { e.currentTarget.disabled = true; const b = e.currentTarget; await (quick ? quick() : trayAddFood(food)); b.disabled = false; }, 'round quiet', `Put ${food.name} on your plate`));
+    el('button', { type: 'button', className: 'item', onclick: () => addFood(food) }, el('span', {}, el('span', { className: 'name', textContent: food.name }), el('span', { className: 'small', textContent: detail || [servingFacts(food)?.per, sourceName(food)].filter(Boolean).join(' · ') })), kcal === undefined ? null : el('span', {}, whole(kcal), quietly(' calories'))), plus);
 }
 
 const credit = () => el('p', { className: 'small' }, el('a', { href: 'https://platform.fatsecret.com', rel: 'noreferrer', textContent: 'Powered by fatsecret Platform API' }));
@@ -1068,7 +1257,7 @@ function remoteRow(f, typed) {
   const kcal = /Calories: ([\d.]+)/.exec(f.food_description)?.[1];
   const per = /^Per (.+?) - /.exec(f.food_description)?.[1];
   const name = chain ? f.food_name : [f.brand_name, f.food_name].filter(Boolean).join(' · ');
-  return foodRow({ id: 'fs-' + f.food_id, name, typed, source: 'fatsecret' }, [kcal && `${whole(Number(kcal))} cal, ${per}`, chain && onlyFits && `${whole(menuFacts(f).protein)} g protein`, 'fatsecret'].filter(Boolean).join(' · '));
+  return foodRow({ id: 'fs-' + f.food_id, name, typed, source: 'fatsecret' }, [per, chain && onlyFits && `${whole(menuFacts(f).protein)} g protein`, 'fatsecret'].filter(Boolean).join(' · '), undefined, kcal ? Number(kcal) : undefined);
 }
 // FatSecret lists popular foods first, so an early place counts a little.
 const scored = (q, list) => list.map((f, i) => ({ score: d.relevance(q, { name: f.food_name, brand: f.brand_name, boost: 0.3 * (1 - i / list.length) }), f }));
@@ -1213,7 +1402,7 @@ async function showMenu(q, run, out) {
 
 async function drawChains() {
   const box = $('tool-restaurant');
-  $('find').placeholder = chain ? `Search ${chain}` : dining ? 'Restaurant or dish' : 'Search foods and restaurants';
+  $('find').placeholder = chain ? `Search ${chain}` : dining ? 'Restaurant or dish' : 'Search any food';
   if (chain) {
     const left = leftNow();
     const fits = left && left.kcal >= 50 ? button(`Only what fits: ${whole(left.kcal)} cal left`, () => { onlyFits = !onlyFits; drawChains(); drawFinder(); }, 'chip') : null;
@@ -1389,7 +1578,7 @@ async function drawFinder() {
   $('results').parentElement.hidden = false;
   if (q) { await searchAll(q, run, out); return; }
   let rows;
-  const again = (e, detail = '') => foodRow(e.food, `${d.amountText(e)} · ${kcalText(d.entryNutrients(e))}${detail}`, () => trayAdd(toItem(e.food, e.unit, e.qty, { serving: e.serving })));
+  const again = (e, detail = '') => foodRow(e.food, `${d.amountText(e)}${detail}`, () => trayAdd(toItem(e.food, e.unit, e.qty, { serving: e.serving })), d.entryNutrients(e).kcal);
   if (tab === 'fits') {
     await drawFits(run, out);
     return;
@@ -1413,10 +1602,10 @@ async function drawFinder() {
       })] : [];
   } else {
     rows = state.meals.map((m) => el('div', { className: 'pair' },
-      el('button', { type: 'button', className: 'item', onclick: () => mealSheet(m) }, el('span', {}, m.name, el('span', { className: 'small', textContent: `${m.items.length} foods` }))),
-      button('+', () => mealToTray(m), 'round quiet', `Put ${m.name} on your plate`)));
+      el('button', { type: 'button', className: 'item', onclick: () => mealSheet(m) }, el('span', {}, m.name, el('span', { className: 'small', textContent: `${m.items.length} foods` })), el('span', whole(itemKcal(m.items).sum.kcal))),
+      button('+', () => mealToTray(m), 'round quiet plus', `Put ${m.name} on your plate`)));
   }
-  out.replaceChildren(...(rows.length ? rows : [el('p', { className: 'small', textContent: 'Nothing here yet.' })]));
+  out.replaceChildren(...(rows.length ? rows : [say({ usual: 'Foods you log show up here, so the next time takes one tap. Search, scan or describe one to start.', yesterday: 'Nothing was logged the day before.', favorites: 'Tap the star on any food to keep it here.', meals: 'On Today, tap a meal’s name, then Save as a meal.', mine: 'Foods and recipes you make show up here.' }[tab])]));
 }
 
 // Foods and meals that fit what's left of the day, best match for your remaining protein first.
@@ -1431,12 +1620,12 @@ async function drawFits(run, out) {
   const head = left.kcal < 50 ? 'You’re about at your calories for the day, so there’s nothing to suggest.'
     : `${whole(left.kcal)} cal${left.protein >= 5 ? ` and ${whole(left.protein)} g protein` : ''} left. These fit, best first.`;
   const plus = (items) => async () => { await trayAdd(...items.map((i) => toItem(i.food, i.unit, i.qty, { serving: i.serving }))); drawFinder(); };
-  const about = (r, amount) => [amount, `${whole(r.kcal)} cal`, `${whole(r.protein)} g protein`].join(' · ');
+  const about = (r, amount) => [amount, `${whole(r.protein)} g protein`].join(' · ');
   const nearMe = (await connected()) && left.kcal >= 50 ? [button('Restaurants near me', () => { openTool('restaurant'); startNear(); }, 'quiet wide')] : [];
   if (run !== finderRun) return;
   out.replaceChildren(...nearMe, say(head), ...rows.map((r) => (r.meal
-    ? el('div', { className: 'pair' }, el('button', { type: 'button', className: 'item', onclick: () => mealSheet(r.meal) }, el('span', {}, r.meal.name, el('span', { className: 'small', textContent: about(r, `${r.items.length} foods`) }))), button('+', plus(r.items), 'round quiet', `Put ${r.meal.name} on your plate`))
-    : foodRow(r.items[0].food, about(r, d.amountText(r.items[0])), plus(r.items)))));
+    ? el('div', { className: 'pair' }, el('button', { type: 'button', className: 'item', onclick: () => mealSheet(r.meal) }, el('span', {}, r.meal.name, el('span', { className: 'small', textContent: about(r, `${r.items.length} foods`) })), el('span', whole(r.kcal))), button('+', plus(r.items), 'round quiet plus', `Put ${r.meal.name} on your plate`))
+    : foodRow(r.items[0].food, about(r, d.amountText(r.items[0])), plus(r.items), r.kcal))));
 }
 
 const mealToTray = (m) => trayAdd(...m.items.map((i) => toItem(i.food, i.unit, i.qty, { serving: i.serving })));
@@ -1492,7 +1681,7 @@ export function newFood(barcodeId, photo, { name: called = '', saved, back } = {
     }
   };
   file.onchange = () => { const chosen = file.files[0]; read(chosen); file.value = ''; };
-  (back ? subSheet.bind(null, back) : sheet)('New food', el('label', { className: 'button wide' }, 'Scan the nutrition label', file), out, picture, doubt,
+  (back ? subSheet.bind(null, back) : sheet)({ title: 'New food', keep: true }, el('label', { className: 'button wide' }, 'Scan the nutrition label', file), out, picture, doubt,
     field('Name', name), el('div', { className: 'pair' }, field('Serving', serving), field('Serving weight, g', weight)),
     el('p', { className: 'small', textContent: 'Per serving. Leave blank anything you don’t know.' }),
     el('div', { className: 'grid' }, boxes.slice(0, 4).map(([, box, label]) => field(label, box))), more, error,
@@ -1657,7 +1846,7 @@ const part = `${Math.round(total * keep)} of ${Math.round(total)} g (${Math.roun
 function drawMetrics() {
   if ($('view-metrics').hidden) return;
   drawGallery();
-  metrics.draw($('metrics'), { state, el, button, today: localDate(), targetFor: targetsFor, logWeight, sources, status: history });
+  metrics.draw($('metrics'), { state, el, button, seg, today: localDate(), targetFor: targetsFor, logWeight, sources, status: history, checkInCard, openSettings });
 }
 
 // Older activity is fetched once, the first time a range needs it.
@@ -1667,8 +1856,13 @@ async function history(range = metrics.currentRange()) {
   const today = localDate();
   const from = shift(today, -range + 1);
   const known = (await store.get('historyFrom')) || shift(today, -1);
-  if (digging || from >= known || !(await connected())) return;
+  if (digging || !(await connected())) return;
   digging = true;
+  try {
+    const slept = await store.get('bodyFrom');
+    if (slept && from < slept) { await fetchBody(from, shift(slept, -1)); await store.set('bodyFrom', from); await load(); drawMetrics(); }
+  } catch { /* tried again next time */ }
+  if (from >= known) { digging = false; return; }
   $('metrics-note').textContent = 'Getting older activity from Google Health…';
   try {
     await fetchBurns(from, shift(known, -1));
@@ -1727,6 +1921,7 @@ async function drawProfile() {
       // Left as suggested, calories keep following the plan. A typed number stays fixed.
       const from = suggested || (state.targets?.auto ? state.targets : null);
       chosen.auto = !!from && chosen.kcal === from.kcal;
+      if (state.targets?.shift) chosen.shift = state.targets.shift;
       await savePlan(suggested?.profile || state.profile, chosen);
       await changed();
       await drawProfile();
@@ -1736,20 +1931,76 @@ async function drawProfile() {
   if (state.targets) showEdit(state.targets);
   else edit.replaceChildren(el('p', { className: 'small', textContent: 'Fill in “About you” for a suggestion.' }));
   const about = el('details', { open: !state.targets || !state.profile }, el('summary', 'About you'), field('Sex (used by the estimate)', sex), field('Age', age), el('div', { className: 'pair' }, field('Height, ft', feet), field('in', inches)),
-    el('div', { className: 'pair' }, field('Weight, lb', weight), field('Goal weight, lb', goal)), scale === null ? '' : el('p', { className: 'small', textContent: 'Your weight comes from your weigh-ins. To change it, log one in Metrics.' }), field('Weight change', rate), field('Baseline activity', activity),
+    el('div', { className: 'pair' }, field('Weight, lb', weight), field('Goal weight, lb', goal)), scale === null ? '' : el('p', { className: 'small', textContent: 'Your weight comes from your weigh-ins. To change it, log one in Metrics.' }), field('Weight change', rate), field('Baseline activity', activity), p.burnFix ? el('div', { className: 'pair' }, el('span', { className: 'small', textContent: `Weekly check-ins corrected your burn by ${p.burnFix < 0 ? '−' : '+'}${Math.abs(p.burnFix)} cal a day.` }), button('Reset', clearFix, 'quiet slim')) : '',
     el('label', { className: 'check' }, add, el('span', 'Add calories burned above baseline to my target')),
     el('p', { className: 'small', textContent: 'Trackers often overestimate calories burned. If your weight stalls, turn this off.' }),
     button('Work out my target', () => {
-      const profile = { sex: sex.value, age: num(age), heightIn: (num(feet) || 0) * 12 + (num(inches) || 0), weightLb: num(weight), goalLb: num(goal), rateLb: Number(rate.value), activity: Number(activity.value), addBurned: add.checked };
+      const profile = { sex: sex.value, age: num(age), heightIn: (num(feet) || 0) * 12 + (num(inches) || 0), weightLb: num(weight), goalLb: num(goal), rateLb: Number(rate.value), activity: Number(activity.value), addBurned: add.checked, ...(p.burnFix ? { burnFix: p.burnFix } : {}) };
       const r = d.plan(profile);
       if (r.error) { out.textContent = r.error; return; }
       suggested = { kcal: r.targets.kcal, profile };
       const done = r.weeks ? new Date(Date.now() + r.weeks * 7 * 86400000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : null;
-      out.replaceChildren(row('Resting (BMR)', whole(r.bmr)), row('Baseline activity', `+${whole(r.baseline)}`), r.change ? row(r.change < 0 ? 'Deficit' : 'Surplus', `${r.change < 0 ? '−' : '+'}${whole(Math.abs(r.change))}`) : '', row('Daily target', whole(r.targets.kcal)),
+      out.replaceChildren(row('Resting (BMR)', whole(r.bmr)), row('Baseline activity', `+${whole(r.baseline)}`), profile.burnFix ? row('Correction from your weigh-ins', `${profile.burnFix < 0 ? '−' : '+'}${whole(Math.abs(profile.burnFix))}`) : '', r.change ? row(r.change < 0 ? 'Deficit' : 'Surplus', `${r.change < 0 ? '−' : '+'}${whole(Math.abs(r.change))}`) : '', row('Daily target', whole(r.targets.kcal)),
         el('p', { className: 'small', textContent: [done && `At this pace you’d reach ${profile.goalLb} lb around ${done}.`, r.slowed && 'I limited the pace to 1% of your weight a week.', r.floored && 'Held at the minimum safe level, so it will be slower than you picked.', 'These are estimates. Change anything below, then tap Use these targets.'].filter(Boolean).join(' ') }));
       showEdit(r.targets);
     }, ''));
   $('profile').replaceChildren(about, out, el('details', { open: true }, el('summary', 'Daily targets'), edit));
+  drawShift();
+  drawStatus();
+}
+// Back to the plain estimate.
+async function clearFix() {
+  const { burnFix, ...profile } = state.profile;
+  const next = d.plan(profile);
+  await savePlan(profile, state.targets?.auto && !next.error ? d.replan(state.targets, state.profile, next.targets) : state.targets);
+  await changed();
+  await drawProfile();
+  toast('Correction removed.');
+}
+
+// More on some days of the week, less on the others, for the same total.
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function drawShift() {
+  const box = $('day-shift');
+  const { targets, profile } = state;
+  if (!targets?.kcal) { box.replaceChildren(say('Set your targets first.')); return; }
+  const floor = d.calorieFloor(profile?.sex || 'male');
+  let days = [...(targets.shift?.days || [])];
+  const extra = select([100, 150, 200, 250, 300, 400, 500, 600].map((n) => [n, `${n} calories more`]), targets.shift?.extra || 300);
+  const out = el('p', { className: 'small' });
+  const draw = () => {
+    const shift = { days, extra: Number(extra.value) };
+    const at = (on) => targets.kcal + d.shiftFor(shift, targets.kcal, floor, WEEKDAYS.findIndex((_, i) => days.includes(i) === on));
+    const most = days.length && days.length < 7 && d.shiftFor(shift, targets.kcal, floor, days[0]) < shift.extra;
+    out.textContent = !days.length ? 'Pick the days you want to eat more. The other days drop a little, so the week adds up the same.'
+      : days.length > 6 ? 'Leave at least one day unpicked.'
+        : `${WEEKDAYS.filter((_, i) => days.includes(i)).join(', ')}: ${whole(at(true))} cal. Other days: ${whole(at(false))}.${most ? ` That’s the most it can move without going under ${whole(floor)} on the others.` : ''} Protein stays the same, and activity still adds on top.`;
+  };
+  const chips = WEEKDAYS.map((name, i) => { const b = button(name, () => { days = days.includes(i) ? days.filter((x) => x !== i) : [...days, i].sort(); b.setAttribute('aria-pressed', String(days.includes(i))); draw(); }, 'chip'); b.setAttribute('aria-pressed', String(days.includes(i))); return b; });
+  extra.onchange = draw;
+  draw();
+  const keep = async (shift) => {
+    const { shift: old, ...rest } = state.targets;
+    await savePlan(state.profile, shift ? { ...rest, shift } : rest);
+    await changed();
+    drawShift();
+    toast(shift ? 'Higher days saved.' : 'Every day has the same target again.');
+  };
+  box.replaceChildren(el('div', { className: 'week' }, chips), field('On those days', extra), out,
+    el('div', { className: 'row' }, button('Save', () => { if (days.length && days.length < 7) keep({ days, extra: Number(extra.value) }); }, ''), targets.shift ? button('Turn off', () => keep(null)) : null));
+}
+
+// What each Settings group is set to, readable without opening it.
+async function drawStatus() {
+  if ($('view-more').hidden) return;
+  const { targets, profile } = state;
+  const when = (at) => new Date(at).toLocaleString(undefined, localDate(new Date(at)) === localDate() ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' });
+  const [lock, backed, synced, url, code] = await Promise.all(['backupKey', 'backupAt', 'syncAt', 'url', 'code'].map(store.get));
+  $('sum-targets').textContent = targets?.kcal ? `${whole(targets.kcal)} cal${profile?.rateLb ? `, ${profile.goalLb < profile.weightLb ? 'lose' : 'gain'} ${profile.rateLb} lb a week` : ''}` : 'Not set';
+  $('sum-days').textContent = targets?.shift ? `${targets.shift.days.map((i) => WEEKDAYS[i]).join(', ')}` : 'Off';
+  $('sum-backup').textContent = !lock ? 'Off' : backed ? when(backed) : 'Not yet';
+  $('sum-health').textContent = synced ? `Synced ${when(synced)}` : 'Not connected';
+  $('sum-helper').textContent = url && code ? 'Set up' : 'Not set up';
 }
 
 // ---- Backup ----
@@ -1757,7 +2008,7 @@ const payload = async () => {
   const data = {};
   for (const n of store.DATA_STORES) data[n] = await store.all(n);
   // The helper address and access code are deliberately left out.
-  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, plans: await store.get('plans') || [], chains: await store.get('chains') || null, lessons: await store.get('lessons') || null, gone: await store.get('gone') || null } };
+  return { made: new Date().toISOString(), data, settings: { profile: await store.get('profile') || null, targets: await store.get('targets') || null, plans: await store.get('plans') || [], chains: await store.get('chains') || null, lessons: await store.get('lessons') || null, gone: await store.get('gone') || null, checkinAt: await store.get('checkinAt') || null } };
 };
 const note = (text, bad) => { $('out-backup').textContent = text; $('out-backup').classList.toggle('bad', !!bad); };
 
@@ -1776,6 +2027,7 @@ async function autoBackup() {
 async function drawBackup() {
   const [lock, at] = await Promise.all(['backupKey', 'backupAt'].map(store.get));
   $('backup-state').textContent = !lock ? 'Backups are off until you set a passphrase.' : at ? `Last backup to the helper: ${new Date(at).toLocaleString()}` : 'No backup in the helper yet.';
+  drawStatus();
 }
 
 async function save(name, type, text) {
@@ -1793,7 +2045,7 @@ async function restore(text) {
   const count = found.data.entries.length;
   if (!confirm(`Replace everything in this app with the backup from ${new Date(found.made).toLocaleString()} (${count} diary entries)?`)) return;
   // Older backups have no plan history. An empty one keeps this phone's from being mixed in.
-  const settings = Object.fromEntries(Object.entries({ plans: [], ...found.settings }).filter(([k, v]) => ['profile', 'targets', 'plans', 'chains', 'lessons', 'gone'].includes(k) && v));
+  const settings = Object.fromEntries(Object.entries({ plans: [], ...found.settings }).filter(([k, v]) => ['profile', 'targets', 'plans', 'chains', 'lessons', 'gone', 'checkinAt'].includes(k) && v));
   await store.replaceAll(found.data, settings);
   await store.set('dirty', Date.now());
   await load();
@@ -1895,8 +2147,11 @@ async function showLessons(refresh = true) {
 
 // ---- Screens ----
 let mineOpen = false;
+const tools = () => document.querySelectorAll('#view-add [data-tool]');
+// The first time, the photo panel explains where photos go. After that the camera button opens the camera.
+let photoSeen = false;
 export function openTool(name) {
-  for (const b of $('tools').children) {
+  for (const b of tools()) {
     const on = b.dataset.tool === name;
     b.setAttribute('aria-expanded', String(on));
     const box = $('tool-' + b.dataset.tool);
@@ -1909,18 +2164,24 @@ export function openTool(name) {
   const was = dining;
   dining = name === 'restaurant';
   if (name === 'describe') $('describe-text').focus();
-  if (name === 'photo') drawLessons();
+  if (name === 'photo') { drawLessons(); if (photoSeen) $('meal').click(); else { photoSeen = true; store.set('photoSeen', true); } }
   if (dining || was) { chain = near = null; onlyFits = false; drawChains(); drawFinder(); }
 }
 
+let lastTab = 'today';
+export function openSettings(group) {
+  showTab('more');
+  if (group) $('set-' + group).open = true;
+}
 export function showTab(name) {
+  if (name !== 'more') lastTab = name;
   for (const view of ['today', 'metrics', 'add', 'more']) {
     $('view-' + view).hidden = view !== name;
     if (view !== 'more') $('nav-' + view).setAttribute('aria-current', view === name ? 'page' : 'false');
   }
   drawTray();
   if (name === 'today') keepPage();
-  if (name === 'more') drawPhotoCount();
+  if (name === 'more') { drawPhotoCount(); drawStatus(); }
   if (name === 'add') { openTool(null); drawFinder(); }
   scrollTo(0, 0);
   if (name === 'metrics') { drawMetrics(); history(); }
@@ -1937,15 +2198,25 @@ export async function start(callHelper) {
     showTab(view);
   };
   $('metrics-more').onclick = () => showTab('more');
+  $('more-done').onclick = () => showTab(lastTab);
   $('date').onchange = (e) => { if (e.target.value) { date = e.target.value; drawDay(); } };
-  $('prev').onclick = () => { date = shift(date, -1); drawDay(); };
-  $('next').onclick = () => { date = shift(date, 1); drawDay(); };
+  const go = (by) => { date = shift(date, by); drawDay(); };
+  $('prev').onclick = () => go(-1);
+  $('next').onclick = () => go(1);
+  swipeDays($('day-bar'), go);
+  swipeRows($('meals'), (id) => { const e = state.entries.find((x) => x.id === id); if (e) deleteEntry(e); });
+  pullToClose($('sheet'), dismiss);
+  // A tap on the dimmed page behind a sheet closes it.
+  $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet') && e.clientY < $('sheet').getBoundingClientRect().top) dismiss(); });
+  keyboardRoom();
+  new IntersectionObserver(([x]) => $('day-bar').classList.toggle('past', !x.isIntersecting && !$('view-today').hidden)).observe($('summary'));
+  photoSeen = !!(await store.get('photoSeen'));
   $('copy-day').onclick = () => copyFrom(null);
   $('water-8').onclick = () => addWater(8);
   $('water-16').onclick = () => addWater(16);
   $('water-undo').onclick = undoWater;
-  $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; if (near) drawChains(); drawFinder(); drawTray(); }, 'chip')));
-  for (const b of $('tools').children) if (b.dataset.tool !== 'barcode') b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
+  $('meal-pick').replaceChildren(...d.MEALS.map((m) => button(m, () => { meal = m; if (near) drawChains(); drawFinder(); drawTray(); }, '')));
+  for (const b of tools()) if (b.dataset.tool !== 'barcode') b.onclick = () => openTool(b.getAttribute('aria-expanded') === 'true' ? null : b.dataset.tool);
   watchFinger();
   // The keyboard's return key puts the keyboard away. Its label says so.
   const typing = (node) => node.matches?.('input:not([type=checkbox], [type=date], [type=file])');

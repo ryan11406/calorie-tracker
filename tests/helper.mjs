@@ -34,7 +34,7 @@ test('OAuth 1.0 signature matches the published specification example', async ()
 
 test('every route needs the access code', async () => {
   const env = makeEnv();
-  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/nearby'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['GET', '/weight?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
+  for (const [method, path] of [['GET', '/ping'], ['GET', '/barcode/012345678905'], ['POST', '/photo'], ['POST', '/recipe'], ['POST', '/label'], ['POST', '/describe'], ['GET', '/restaurant?q=a'], ['GET', '/foods?ids=1'], ['POST', '/nearby'], ['POST', '/auth/start'], ['GET', '/activity?from=2026-12-21&days=2'], ['GET', '/weight?from=2026-12-21&days=2'], ['GET', '/body?from=2026-12-21&days=2'], ['POST', '/backup'], ['GET', '/backup'], ['GET', '/backup/1'], ['DELETE', '/data']]) {
     assert.equal((await call(env, path, { method, code: 'nope' })).status, 401, path);
   }
   assert.equal((await call(env, '/ping')).status, 200);
@@ -126,6 +126,31 @@ test('weight keeps the last weigh-in of each local day, in pounds', async () => 
     const no = await call(env, '/weight?from=2026-12-21&days=2');
     assert.equal(no.status, 403);
     assert.match((await no.json()).error, /allow all three/);
+  });
+});
+
+test('sleep counts for the day you woke, and survives without heart rate', async () => {
+  const env = makeEnv({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' });
+  const { url } = await (await call(env, '/auth/start', { method: 'POST' })).json();
+  const night = (startTime, endTime, minutesAsleep) => ({ sleep: { interval: { startTime, endTime, endUtcOffset: '-28800s' }, summary: { minutesAsleep } } });
+  let heart = true;
+  const asked = [];
+  await withFetch(async (u) => {
+    if (String(u).includes('oauth2')) return Response.json({ access_token: 'a', refresh_token: 'r' });
+    const at = new URL(u);
+    asked.push(at);
+    if (at.pathname.includes('daily-resting')) return heart ? Response.json({ dataPoints: [{ dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 22 }, beatsPerMinute: '58' } }] }) : Response.json({ error: {} }, { status: 500 });
+    // A second page holds a nap on the 22nd.
+    if (at.searchParams.get('pageToken')) return Response.json({ dataPoints: [night('2026-12-22T22:00:00Z', '2026-12-22T22:30:00Z', '30'), {}] });
+    return Response.json({ dataPoints: [night('2026-12-22T07:00:00Z', '2026-12-22T15:00:00Z', '430'), night('2026-12-21T07:00:00Z', '2026-12-21T14:00:00Z')], nextPageToken: 'more' });
+  }, async () => {
+    await call(env, `/auth/callback?state=${new URL(url).searchParams.get('state')}&code=c`);
+    assert.deepEqual(await (await call(env, '/body?from=2026-12-21&days=2')).json(), { days: [{ date: '2026-12-21', sleep: 420, resting: null }, { date: '2026-12-22', sleep: 460, resting: 58 }] });
+    assert.ok(asked.some((a) => a.searchParams.get('filter') === 'sleep.interval.civil_end_time >= "2026-12-21" AND sleep.interval.civil_end_time < "2026-12-23"' && a.searchParams.get('pageSize') === '25'));
+    assert.ok(asked.some((a) => a.searchParams.get('filter') === 'daily_resting_heart_rate.date >= "2026-12-21" AND daily_resting_heart_rate.date < "2026-12-23"'));
+    heart = false;
+    assert.equal((await (await call(env, '/body?from=2026-12-21&days=2')).json()).days[1].sleep, 460);
+    assert.equal((await call(env, '/body?from=2026-12-21&days=32')).status, 400);
   });
 });
 

@@ -32,7 +32,7 @@ export async function unseal(text, passphrase) {
   } catch { throw new Error('Wrong passphrase, or the file is damaged.'); }
   const payload = JSON.parse(new TextDecoder().decode(await pipe(new Uint8Array(packed), new DecompressionStream('gzip'))));
   // Older backups were made before these parts existed.
-  for (const name of ['burns', 'weights']) if (payload.data && !payload.data[name]) payload.data[name] = [];
+  for (const name of ['burns', 'weights', 'body']) if (payload.data && !payload.data[name]) payload.data[name] = [];
   if (!DATA_STORES.every((n) => Array.isArray(payload.data?.[n]) && payload.data[n].every((r) => r?.id))) throw new Error('This backup is incomplete.');
   return payload;
 }

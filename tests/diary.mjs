@@ -89,7 +89,7 @@ test('CSV leaves unknowns blank and defuses formulas', () => {
 });
 
 test('a backup restores exactly, and only with the right passphrase', async () => {
-  const payload = { made: '2026-12-21', data: { entries: [entry(food({ kcal: 10 }))], foods: [food({ kcal: 10 })], meals: [], burns: [], weights: [] }, settings: { targets: { kcal: 2000 } } };
+  const payload = { made: '2026-12-21', data: { entries: [entry(food({ kcal: 10 }))], foods: [food({ kcal: 10 })], meals: [], burns: [], weights: [], body: [] }, settings: { targets: { kcal: 2000 } } };
   const text = await seal(await makeKey('correct horse battery'), payload);
   assert.ok(!text.includes('Oats'));
   assert.deepEqual(await unseal(text, 'correct horse battery'), payload);

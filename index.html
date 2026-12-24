@@ -21,34 +21,38 @@
   <p id="install" class="note" hidden>Open this page in Safari, tap Share, then Add to Home Screen. Log food only in the Home Screen app: Safari keeps separate data.</p>
 
   <div id="view-today">
-    <header class="days dated"><button id="prev" class="round quiet" aria-label="Previous day">‹</button><label><h1 id="day-name">Today</h1><input id="date" type="date" aria-label="Pick a day"></label><button id="next" class="round quiet" aria-label="Next day">›</button><button id="nav-more" class="round quiet gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.500V2.800M12 21.200V18.500M5.500 12H2.800M21.200 12H18.500M7.400 7.400L5.500 5.500M18.500 18.500L16.600 16.600M7.400 16.600L5.500 18.500M18.500 5.500L16.600 7.400"/></svg></button></header>
+    <header id="day-bar" class="dated"><p id="mini-left" aria-hidden="true"></p><button id="prev" class="round" aria-label="Previous day">‹</button><label><h1 id="day-name">Today</h1><input id="date" type="date" aria-label="Pick a day"></label><button id="next" class="round" aria-label="Next day">›</button><button id="nav-more" class="round gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.500V2.800M12 21.200V18.500M5.500 12H2.800M21.200 12H18.500M7.400 7.400L5.500 5.500M18.500 18.500L16.600 16.600M7.400 16.600L5.500 18.500M18.500 5.500L16.600 7.400"/></svg></button></header>
+    <div id="notice"></div>
     <section id="summary"></section>
-    <section id="burn" class="meal"></section>
     <div id="meals"></div>
-    <section class="meal">
-      <div class="pair"><h2>Water <span id="water" class="small"></span></h2><button id="water-undo" class="quiet">Undo</button><button id="water-8" class="quiet">+8</button><button id="water-16" class="quiet">+16</button></div>
+    <section id="burn" class="meal"></section>
+    <section id="drinks" class="meal">
+      <div class="pair"><h2>Water <span id="water" class="small"></span></h2><button id="water-undo" class="quiet slim" aria-label="Remove the last water">−</button><button id="water-8" class="quiet slim">+8</button><button id="water-16" class="quiet slim">+16</button></div>
+      <div id="water-bar"></div>
     </section>
     <div id="credit"></div>
-    <button id="copy-day" class="quiet wide">Copy a whole day here</button>
+    <button id="copy-day" class="plain wide">Copy a whole day here</button>
   </div>
 
   <div id="view-metrics" hidden>
-  <header class="days"><h1>Metrics</h1><button id="metrics-more" class="round quiet gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.500V2.800M12 21.200V18.500M5.500 12H2.800M21.200 12H18.500M7.400 7.400L5.500 5.500M18.500 18.500L16.600 16.600M7.400 16.600L5.500 18.500M18.500 5.500L16.600 7.400"/></svg></button></header>
+  <header class="days"><h1>Metrics</h1><button id="metrics-more" class="round gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 5.500V2.800M12 21.200V18.500M5.500 12H2.800M21.200 12H18.500M7.400 7.400L5.500 5.500M18.500 18.500L16.600 16.600M7.400 16.600L5.500 18.500M18.500 5.500L16.600 7.400"/></svg></button></header>
   <p id="metrics-note" class="small" aria-live="polite"></p>
   <div id="metrics"></div>
   <section id="gallery" hidden></section>
   </div>
 
   <div id="view-add" hidden>
-  <h1>Add food</h1>
-  <div id="meal-pick" class="chips" role="group" aria-label="Meal"></div>
-  <input id="find" type="search" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Search foods and restaurants" aria-label="Search foods and restaurants">
+  <div id="add-top">
+    <h1 class="vh">Add food</h1>
+    <div id="meal-pick" class="seg" role="group" aria-label="Meal"></div>
+    <div id="search"><input id="find" type="search" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Search any food" aria-label="Search foods and restaurants">
+      <button data-tool="barcode" aria-label="Scan a barcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M15 6v12M17.5 6v12M20 6v12"/></svg></button>
+      <button data-tool="photo" aria-label="Photo of your food" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg></button></div>
+  </div>
   <div id="tools">
-    <button data-tool="barcode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M8 6v12M11 6v12M15 6v12M17.5 6v12M20 6v12"/></svg>Barcode</button>
-    <button data-tool="photo" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/></svg>Photo</button>
     <button data-tool="describe" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-9l-4 3.500V16H4zM8 9h8M8 12.200h5"/></svg>Describe</button>
     <button data-tool="restaurant" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M4.5 4v5a2.5 2.5 0 0 0 5 0V4M17 20V4c-2.5 1-3.5 4-3.5 8H17"/></svg>Restaurant</button>
-    <button data-tool="new" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16.5 4.5l3 3L9 18z"/></svg>My own</button>
+    <button data-tool="new" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16.500 4.500l3 3L9 18z"/></svg>My own</button>
   </div>
   <section id="tool-restaurant" hidden></section>
   <section id="tool-new" hidden><h2>Add your own</h2><div class="row"><button id="quick-add">Quick add</button><button id="new-food" class="quiet">New food</button><button id="new-recipe" class="quiet">New recipe</button><button id="import-recipe" class="quiet">Import recipe</button></div><button id="resume-recipe" class="quiet wide" hidden></button></section>
@@ -65,20 +69,30 @@
     <div id="out-photo" class="out" aria-live="polite"></div>
     <div id="lessons" class="pair"></div>
   </section>
-  <section>
-    <div id="tabs" class="chips" role="group" aria-label="List"><button class="chip" data-tab="usual">Usual</button><button class="chip" data-tab="fits">What fits</button><button class="chip" data-tab="yesterday">Yesterday</button><button class="chip" data-tab="favorites">Favorites</button><button class="chip" data-tab="meals">Meals</button><button class="chip" data-tab="mine">My foods</button></div>
+  <section id="list">
+    <div id="tabs" role="group" aria-label="List"><button data-tab="usual">Usual</button><button data-tab="fits">What fits</button><button data-tab="yesterday">Yesterday</button><button data-tab="favorites">Favorites</button><button data-tab="meals">Meals</button><button data-tab="mine">My foods</button></div>
     <div id="results"></div>
   </section>
   </div>
 
   <div id="view-more" hidden>
-  <h1>Settings</h1>
-  <section>
-    <h2>Targets</h2>
+  <header class="days"><h1>Settings</h1><button id="more-done" class="quiet slim">Done</button></header>
+  <details class="group" id="set-targets" name="settings">
+    <summary><h2>Targets</h2><span id="sum-targets" class="small"></span></summary>
     <div id="profile"></div>
-  </section>
-  <section>
-    <h2>Backup</h2>
+  </details>
+  <details class="group" id="set-days" name="settings">
+    <summary><h2>Higher days</h2><span id="sum-days" class="small"></span></summary>
+    <div id="day-shift"></div>
+  </details>
+  <details class="group" id="set-health" name="settings">
+    <summary><h2>Google Health</h2><span id="sum-health" class="small"></span><span id="dot-steps" class="dot"></span></summary>
+    <div class="row"><button id="steps">Sync now</button><button id="signin" class="quiet">Sign in with Google</button></div>
+    <div id="signin-link" hidden><p class="small">Copy this link, then paste it into Safari. It works for 10 minutes.</p><button id="copy" class="quiet">Copy sign-in link</button></div>
+    <p id="out-steps" class="out" aria-live="polite"></p>
+  </details>
+  <details class="group" id="set-backup" name="settings">
+    <summary><h2>Backup</h2><span id="sum-backup" class="small"></span></summary>
     <p id="backup-state" class="small"></p>
     <p class="small">Backups are locked with your passphrase before they leave the phone. A lost passphrase can't be recovered.</p>
     <label>Passphrase<input id="phrase" type="password" autocapitalize="off" autocomplete="off"></label>
@@ -87,28 +101,22 @@
     <div class="row"><button id="restore-helper" class="quiet">Restore from helper</button><label class="button quiet">Restore from file<input id="restore-file" type="file" accept=".json,application/json" hidden></label></div>
     <button id="csv" class="quiet">Export diary (CSV)</button>
     <p id="out-backup" class="out" aria-live="polite"></p>
-  </section>
-  <section>
-    <h2>Helper <span id="dot-helper" class="dot"></span></h2>
+  </details>
+  <details class="group" id="set-helper" name="settings">
+    <summary><h2>Helper</h2><span id="sum-helper" class="small"></span><span id="dot-helper" class="dot"></span></summary>
     <label>Helper address<input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://calorie-helper.yourname.workers.dev"></label>
     <label>Access code<input id="code" type="password" autocapitalize="off" autocorrect="off" autocomplete="off"></label>
     <div class="row"><button id="save">Save and test</button><button id="copy-code" class="quiet">Copy access code</button><button id="make" class="quiet">Make a new code</button></div>
     <p id="out-helper" class="out" aria-live="polite"></p>
-  </section>
-  <section>
-    <h2>Google Health <span id="dot-steps" class="dot"></span></h2>
-    <div class="row"><button id="steps">Sync now</button><button id="signin" class="quiet">Sign in with Google</button></div>
-    <div id="signin-link" hidden><p class="small">Copy this link, then paste it into Safari. It works for 10 minutes.</p><button id="copy" class="quiet">Copy sign-in link</button></div>
-    <p id="out-steps" class="out" aria-live="polite"></p>
-  </section>
-  <section>
-    <h2>Privacy</h2>
+  </details>
+  <details class="group" id="set-privacy" name="settings">
+    <summary><h2>Privacy and data</h2><span id="sum-privacy" class="small"></span></summary>
     <p class="small">Your diary and meal photos stay on this phone. Photos aren’t in backups. What leaves it: barcode numbers (to Open Food Facts), a copy of each food photo or label photo you scan, meals you describe and recipes (to Google Gemini), what you type in food search (to FatSecret), your location rounded to about 100 meters when you use Near me (to Geoapify or OpenStreetMap’s map servers), and encrypted backups (to your helper). Basic foods: USDA FoodData Central. Barcode data: <a href="https://world.openfoodfacts.org" rel="noreferrer">Open Food Facts</a> (ODbL).</p>
     <div id="photos-kept" class="pair" hidden></div>
     <button id="wipe" class="danger">Delete everything in the helper</button>
     <p id="out-wipe" class="out" aria-live="polite"></p>
-  </section>
-  <footer class="small">Version 39 · <a href="privacy.html">Privacy policy</a></footer>
+  </details>
+  <footer class="small">Version 40 · <a href="privacy.html">Privacy policy</a></footer>
   </div>
 </main>
 <nav>
@@ -125,7 +133,7 @@
   <div id="out-barcode" class="out" aria-live="polite"></div>
   <footer><button id="flash" class="quiet" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L6 13.500h5L10.500 21 18 10.500h-5z"/></svg>Flash</button><button id="scan-swap" class="quiet">Type barcode</button></footer>
 </dialog>
-<div id="toast" role="status" hidden></div>
+<div id="toast" role="status" popover="manual" hidden></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

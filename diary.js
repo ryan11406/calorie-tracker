@@ -410,7 +410,9 @@ export function energy(profile, burn) {
   const exercise = logged;
   const tracker = Math.max(0, (active ?? 0) - logged);
   const adjusted = Math.max(0, baseline * (1 - minutes / AWAKE) - tracker);
-  return { bmr, baseline, adjusted, tracker, exercise, total: bmr + adjusted + tracker + exercise, above: Math.max(0, adjusted + tracker + exercise - baseline) };
+  // What your own weigh-ins say the estimate misses, once you've accepted it at a weekly check-in.
+  const fix = profile.burnFix || 0;
+  return { bmr, baseline, adjusted, tracker, exercise, fix, total: bmr + adjusted + tracker + exercise + fix, above: Math.max(0, adjusted + tracker + exercise - baseline) };
 }
 
 // Calorie plan from the profile: maintenance, less the deficit for the chosen pounds a week.
@@ -420,7 +422,7 @@ export function plan(profile) {
   const lowest = (18.5 * (heightIn * 0.0254) ** 2) / 0.45359237;
   if (goalLb < lowest && goalLb < weightLb) return { error: `That goal is in the underweight range for your height. The lowest I can plan for is ${Math.ceil(lowest)} lb. Below that, please talk to a doctor.` };
   const { bmr, baseline } = energy(profile);
-  const maintain = bmr + baseline;
+  const maintain = bmr + baseline + (profile.burnFix || 0);
   const way = Math.sign(goalLb - weightLb);
   const rate = Math.min(rateLb, weightLb * 0.01);
   const change = way * rate * KCAL_PER_LB_WEEK;
@@ -437,10 +439,33 @@ export function plan(profile) {
   };
 }
 
+// Eating more on some days of the week and less on the rest, for the same weekly total.
+// shift: { days: [0 for Sunday … 6], extra }. The extra shrinks if the other days would drop below the safe minimum.
+export function shiftFor(shift, kcal, floor, weekday) {
+  const count = shift?.days?.length || 0;
+  if (!count || count > 6 || !(shift.extra > 0)) return 0;
+  const extra = Math.min(shift.extra, (Math.max(0, kcal - floor) * (7 - count)) / count);
+  return Math.round(shift.days.includes(weekday) ? extra : (-extra * count) / (7 - count));
+}
+export const weekdayOf = (day) => new Date(`${day}T12:00:00Z`).getUTCDay();
+// Protein stays the same every day. Carbs and fat take the change.
+function withShift(targets, floor, weekday, base = targets.kcal) {
+  const by = shiftFor(targets.shift, base, floor, weekday);
+  if (!by) return targets;
+  const rest = targets.kcal - (targets.protein || 0) * 4;
+  const grow = rest > 0 ? Math.max(0, (rest + by) / rest) : 1;
+  return { ...targets, kcal: targets.kcal + by, ...Object.fromEntries(['carbs', 'fat'].filter((k) => targets[k] !== undefined).map((k) => [k, targets[k] * grow])) };
+}
+
 // The target for one day. Calories burned above baseline are added when that setting is on,
 // and the macros grow with them so their ratio stays the same.
-export function dayTargets(targets, profile, burn) {
-  if (!targets?.kcal || !profile?.addBurned) return targets;
+export function dayTargets(targets, profile, burn, day) {
+  if (!targets?.kcal) return targets;
+  const full = burnedTargets(targets, profile, burn);
+  return day && targets.shift ? withShift(full, calorieFloor(profile?.sex || 'male'), weekdayOf(day), targets.kcal) : full;
+}
+function burnedTargets(targets, profile, burn) {
+  if (!profile?.addBurned) return targets;
   const { above } = energy(profile, burn);
   const p = targets.auto ? plan(profile) : null;
   const kcal = Math.round(p && !p.error ? (p.change < 0 ? Math.max(p.floor, p.raw + above) : p.raw + above) : targets.kcal + above);
@@ -449,7 +474,7 @@ export function dayTargets(targets, profile, burn) {
 }
 
 // ---- Trends ----
-const step = (day, by) => { const [y, m, dd] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + by)).toISOString().slice(0, 10); };
+export const step = (day, by) => { const [y, m, dd] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + by)).toISOString().slice(0, 10); };
 export const dayList = (last, count) => Array.from({ length: count }, (_, i) => step(last, i - count + 1));
 
 export function dayTable({ entries, burns, ...plan }, days, targetFor) {
@@ -460,7 +485,7 @@ export function dayTable({ entries, burns, ...plan }, days, targetFor) {
     const list = byDay.get(day);
     const burn = burnOn.get(day);
     const { profile } = planOn(plan, day);
-    return { day, ...totals(list), logged: list.some((e) => e.meal !== 'Water'), active: burn?.active ?? null, burned: profile && burn && burn.active != null ? energy(profile, burn).total : null, target: targetFor(day) };
+    return { day, ...totals(list), logged: list.some((e) => e.meal !== 'Water'), steps: burn?.steps ?? null, active: burn?.active ?? null, burned: profile && burn && burn.active != null ? energy(profile, burn).total : null, target: targetFor(day) };
   });
 }
 
@@ -500,10 +525,13 @@ export function followWeight({ profile, targets, weights }, today) {
   const to = plan(next);
   if (to.error) return null;
   if (!targets?.auto) return { profile: next, targets, reached, moved: 0 };
-  // Only numbers that came from the plan move. One you changed yourself stays.
+  return { profile: next, reached, moved: to.targets.kcal - targets.kcal, targets: replan(targets, profile, to.targets) };
+}
+// Moves the numbers that came from the plan. One you changed yourself stays.
+export function replan(targets, profile, to) {
   const was = plan(profile).targets || {};
   const moving = ['protein', 'fat', 'carbs', 'fiber'].filter((k) => targets[k] !== undefined && targets[k] === was[k]);
-  return { profile: next, reached, moved: to.targets.kcal - targets.kcal, targets: { ...targets, kcal: to.targets.kcal, ...Object.fromEntries(moving.map((k) => [k, to.targets[k]])) } };
+  return { ...targets, kcal: to.kcal, ...Object.fromEntries(moving.map((k) => [k, to[k]])) };
 }
 
 // Matches the phone's weigh-ins to what Google Health has for the days from first to last.
