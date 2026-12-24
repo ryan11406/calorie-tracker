@@ -108,8 +108,12 @@ td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
 .gauge { min-height:40px; padding:4px 0; background:transparent; border-radius:8px; color:var(--soft); font-weight:400; font-size:.85rem; text-align:left; }
 .gauge > span { display:flex; gap:6px; align-items:baseline; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .gauge b { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--ink); font-weight:600; }
-.three .gauge b { color:var(--soft); font-weight:400; }
-.three .gauge > span > span { color:var(--ink); font:600 .95rem/1.4 var(--num); }
+/* The name sits above its numbers, so neither is ever cut short. */
+.three .gauge { padding:2px 0; }
+.three .gauge > span { display:block; }
+.three .gauge > span > * { display:block; }
+.three .gauge b { color:var(--soft); font-weight:400; font-size:.82rem; line-height:1.2; }
+.three .gauge > span > span { color:var(--ink); font:600 1rem/1.25 var(--num); }
 .three .gauge small { color:var(--soft); font-weight:400; font-size:.8rem; }
 .gauge > span > :last-child { margin-left:auto; }
 .gauge.none { opacity:.55; }
@@ -391,7 +395,6 @@ nav #nav-add { flex:none; width:48px; height:48px; padding:0; align-content:cent
   .dated h1 { font-size:1.1rem; }
   .dials { gap:10px; }
   .plate strong { font-size:1.1rem; }
-  .three .gauge small { display:none; }
   .actions button { font-size:.95rem; }
   .facts { grid-template-columns:80px 1fr; gap:12px; font-size:.95rem; }
   .gauge { font-size:.78rem; }
