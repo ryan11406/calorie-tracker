@@ -45,7 +45,17 @@ export function itemGrams({ food, unit, qty }) {
 
 // Must match FIELDS in tools/build-foods.py.
 const GENERIC_FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'satfat', 'sodium', 'potassium', 'calcium', 'iron', 'vitaminD', 'caffeine'];
+// USDA lists one rough weight for every "100 calorie package", so most come out above or below 100.
+// The calories are what the package promises, so weigh it from those.
+const PACK = /\b(\d+)[ -]calorie package/;
+function packWeights(portions, kcal) {
+  const pack = portions.find(([label]) => /^1 \d+[ -]calorie package/.test(label));
+  if (!pack || !(kcal > 0)) return portions;
+  const by = (PACK.exec(pack[0])[1] / kcal) * 100 / pack[1];
+  return portions.map(([label, grams]) => [label, PACK.test(label) ? grams * by : grams]);
+}
 export function fromGeneric([id, name, values, portions]) {
+  portions = packWeights(portions, values[0]);
   return {
     id: 'usda-' + id, name, source: 'USDA FoodData Central',
     nutrients: clean(Object.fromEntries(GENERIC_FIELDS.map((k, i) => [k, values[i]]))),

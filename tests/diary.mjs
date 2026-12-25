@@ -514,3 +514,18 @@ test('orders stay under the cap, chase protein, and skip sauces, drinks and near
   const costco = d.orders([i('Almonds', 400, 15, 10, 30), i('Chicken Caesar Salad', 420, 38, 25, 20)], aim, 575, { chain: 'Costco' });
   assert.deepEqual(costco.map((o) => o.parts[0].name), ['Chicken Caesar Salad']);
 });
+
+test('a 100 calorie package logs as 100 calories, in packages or in the grams the app fills in', () => {
+  let packs = 0;
+  for (const food of generic) food.servings.forEach((s, unit) => {
+    if (!/^1 100[ -]calorie package/.test(s.label)) return;
+    packs++;
+    const kcal = (u, qty) => Math.round(d.entryNutrients({ food, unit: u, qty }).kcal);
+    assert.equal(kcal(unit, 1), 100, food.name);
+    assert.equal(kcal(d.gramUnit(food), d.round(d.itemGrams({ food, unit, qty: 1 }))), 100, food.name);
+  });
+  assert.ok(packs > 90);
+  // Other sizes keep USDA's weight.
+  const fish = generic.find((f) => f.name === 'Crackers, cheese (Goldfish)');
+  assert.equal(fish.servings.find((s) => s.label === '1 cup').factor, 0.5);
+});
